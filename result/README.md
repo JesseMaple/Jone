@@ -1,8 +1,10 @@
-# Jone 验收报告
+﻿# Jone 验收报告
 
 > 跨格式配置文件转换工具 · JavaFX 桌面端
-> 验收日期：2026-10-27
-> 项目路径：`projs/Jone`
+> 初版验收：2026-10-27 · 维护复验：2026-12-28
+> 当前仓库根目录：`Jone`
+
+> ℹ️ 第一至九节保留 2026-10-27 初版验收的历史记录，其中版本号和测试条数是当时结果；最新环境、依赖版本与复验结果见文末第十节。
 
 ---
 
@@ -16,14 +18,14 @@
 | 测试依赖 | JUnit 5.14.4（仅 test 作用域，不进运行包） |
 | 入口类 | `com.jone.App` |
 | 构建命令 | `mvn javafx:run` |
-| 环境位置 | 全部在 `projs/Jone/envs/`，不写系统环境变量、不碰 C 盘用户目录 |
+| 环境位置 | 全部在 `Jone/envs/`，不写系统环境变量、不碰 C 盘用户目录 |
 
 ---
 
 ## 二、项目目录树
 
 ```
-projs/Jone
+Jone
 ├─ .mvn
 │  ├─ maven.config                 # 强制使用本项目的 settings.xml，绕开宿主机用户级配置
 │  └─ settings.xml                 # 项目内 Maven 仓库路径 + 阿里云镜像
@@ -103,7 +105,7 @@ projs/Jone
 ### 2. 启动步骤（PowerShell）
 
 ```powershell
-Set-Location D:\DSHEAC_Exchanger\projs\Jone
+Set-Location <克隆后的 Jone 目录>
 
 # 第 1 步：仅对当前进程放开脚本执行限制（不写注册表，关闭终端即失效）
 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
@@ -373,7 +375,77 @@ mvn test "-Djone.externalPath=D:\TempArea"              # 追加：真实写入�
 
 ## 九、清理与回滚
 
-- **卸载环境**：直接删除 `projs/Jone/envs`（含 JDK、Maven、依赖仓库），系统无残留。
+- **卸载环境**：直接删除 `Jone/envs`（含 JDK、Maven、依赖仓库），系统无残留。
 - **恢复默认配置**：删除 `config.json`，下次启动自动重建。
 - **清理构建产物**：`mvn clean`（等价删除 `target`）。
 - **清理测试产物**：删除 `test_data/snapshots` 与 `test_data/学生表*.json`。
+
+---
+
+## 十、2026-12-28 维护更新与复验
+
+### 1. 本轮改动
+
+| 项目 | 更新前 | 更新后 |
+|---|---|---|
+| JDK | 依赖本机旧的 `envs/jdk` | Eclipse Temurin JDK 25（由 `setup-env.ps1` 首次运行自动下载到 `envs/jdk`） |
+| JavaFX | 21.0.2 | 27.0.1.1（要求 JDK 25，已通过编译与 UI 自检） |
+| Gson | 2.15.0 | 2.15.0（已是当前最新稳定版） |
+| SnakeYAML | 2.7 | 2.7（已是当前最新稳定版） |
+| jSystemThemeDetector | 3.6 | 3.9.1 |
+| JUnit Jupiter | 5.14.4 | 6.1.3（仅 test 作用域） |
+| SLF4J NOP | 1.7.32 | 1.7.36（匹配 jSystemThemeDetector 的 1.7.x API） |
+| maven-compiler-plugin | 3.14.1 | 3.16.0 |
+| maven-surefire-plugin | 3.5.6 | 3.7.0 |
+| Maven | 未固定可用环境 | Apache Maven 3.10.3（便携到 `envs/maven`） |
+| JavaFX Maven Plugin | 0.0.8 | 0.0.8（Maven Central 上仍为最新版本，保留） |
+
+### 2. 从 GitHub 克隆后的启动修复
+
+- `envs/` 原本被 `.gitignore` 排除，README 却声称“解压即用”。现在新增 `setup-env.ps1`，由 `env.ps1` 在 `envs/jdk` 或 `envs/maven` 缺失时自动调用，下载到项目自己的 `envs/`。
+- 启动器 `启动Jone.cmd` → `launch-jone.ps1` 不再因缺少 `envs/` 直接退出，而是自动初始化后运行。
+- `.mvn/settings.xml` 删除了写死的 `D:/DSHEAC_Exchanger/projs/Jone/envs/m2repo`；本地仓库改由 `.mvn/maven.config` 的 `-Dmaven.repo.local=envs/m2repo` 指向项目内。
+- README、PRD、AGENTS 中过期的 `projs/Jone`、旧机器绝对路径、旧版本号已同步；验收截图不入库，README 不再链接不存在的截图。
+
+### 3. 当前环境（本机实测）
+
+```text
+Apache Maven 3.10.3
+Java version: 25.0.4.1, runtime: E:\Users\JokerChau\Documents\GitHub\Jone\envs\jdk
+Maven localRepository: E:\Users\JokerChau\Documents\GitHub\Jone\envs\m2repo
+```
+
+`envs/` 只在当前项目内；本次没有向 `C:\Users\JokerChau\.m2` 写入内容，也没有使用 setx 或修改系统环境变量。
+
+### 4. 复验结果
+
+另外在一个 **没有 `envs/`、没有 `target/`、没有 `config.json`** 的干净副本中实测了 GitHub 克隆流程：`env.ps1` 自动调用 `setup-env.ps1`，成功下载并解压 JDK 25 与 Maven 3.10.3，随后从空依赖仓库完成 `mvn -B -ntp test`，结果同样是 45 项、0 失败、1 项按设计跳过、BUILD SUCCESS。本机的 Windows PowerShell 5.1 的 `Invoke-WebRequest` 在当前网络下被 TLS 重置，脚本自动改用 Python `urllib`（带浏览器 User-Agent 和断点续传）完成了下载。
+
+
+```text
+mvn -B -ntp clean test
+Tests run: 45, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
+
+- 其中 1 项是“写入项目外目录”的可选用例，默认按设计跳过；显式设置 `-Djone.externalPath=<可写目录>` 才会运行，不能算作默认通过。
+- 测试 stderr 里的 `FileAlreadyExistsException` 堆栈来自“目标上层不是目录时报错”的反向用例，是预期日志，不是测试失败。
+- JavaFX 27 的像素取整让大时钟高度实测比例为 `0.301`（绑定值仍是 0.30）；`run-ui-checks.ps1` 的断言从硬编码 `0.300` 改为允许 ±0.005 的容差，实际宽比 `0.330` 通过。
+
+```text
+.\tests\run-ui-checks.ps1
+侧边栏悬停 0.2 秒展开          通过
+大时钟 33% / 30% 比例          通过
+主题热切换                    通过
+格式切换并持久化               通过
+窗口按钮（最小化/最大化/关闭）  通过
+覆盖弹窗选「否」生成序号文件     通过
+格式转换（同名不覆盖生成序号）    通过
+【通过】全部界面自检通过。
+```
+
+### 5. 清理环境与回退
+
+- 重置便携环境：删除项目根目录下的 `envs/`，再在项目根目录执行 `. .\env.ps1`，脚本会重新下载 JDK 25、Maven 3.10.3 并填充 `envs/m2repo`。
+- Maven 依赖仍可重新拉取：配置指向阿里云中央仓库镜像与 JitPack；没有依赖写入系统用户目录。
+- 恢复默认配置：删除项目根目录的 `config.json`，下次启动自动重建。

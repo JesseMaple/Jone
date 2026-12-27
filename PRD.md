@@ -5,11 +5,11 @@
 
 ## 一、 项目坐标、构建与环境要求
 - **项目名称**：`Jone`
-- **技术栈**：Java 25, JavaFX 21.0.2, Maven
-- **第三方依赖**：`com.google.code.gson`（JSON处理）, `org.yaml:snakeyaml`（YAML处理）, `com.github.Dansoftowner:jSystemThemeDetector`（系统主题检测）
-- **环境要求**：在 `projs/Jone/envs/` 下安装项目的独立环境。
+- **技术栈**：Java 25, JavaFX 27.0.1.1, Maven 3.10.3
+- **第三方依赖**：`com.google.code.gson:gson:2.15.0`（JSON处理）, `org.yaml:snakeyaml:2.7`（YAML处理）, `com.github.Dansoftowner:jSystemThemeDetector:3.9.1`（系统主题检测）；JUnit Jupiter 6.1.3 仅用于测试。
+- **环境要求**：项目根目录的 `envs/` 存放独立便携环境。`envs/` 被 `.gitignore` 排除，不随 GitHub 仓库分发；首次执行 `. .\env.ps1`（或双击 `启动Jone.cmd`）时由 `setup-env.ps1` 自动下载 Eclipse Temurin JDK 25 与 Apache Maven 3.10.3，依赖缓存在 `envs/m2repo`。禁止写系统环境变量、注册表或用户目录的 `.m2`。
 - **依赖拉取容错**：如果在构建或拉取第三方依赖时失败，你必须**自动或主动**修改 `pom.xml` 或 Maven `settings.xml`，切换为国内可信任的镜像源（如阿里云 Maven 镜像），然后重试拉取。
-- **目录结构**：必须包含 `src/`、`test_data/`、`tests/`、`result/`、`config.json`。
+- **目录结构**：必须包含 `src/`、`test_data/`、`tests/`、`result/`；`config.json` 由运行中的 Jone 在项目根目录创建并维护（被 `.gitignore` 排除，克隆后不预先存在）。
 
 ## 二、 核心架构：配置驱动视图 (Config-Driven UI)
 - **唯一事实来源**：根目录下的 `config.json` 是整个应用状态的唯一事实来源。
@@ -72,9 +72,16 @@
 
 ## 五、 验收与测试
 1. 在 `tests/` 和 `test_data/` 生成测试数据并执行转换，验证内容、同格式拦截逻辑、以及同名文件“否”覆盖逻辑是否生效。
-2. 在 `projs/Jone/result/README.md` 生成验收报告。
+2. 在 `result/README.md` 生成验收报告。
 3. 确保 PowerShell 终端能顺利执行 `mvn javafx:run`。
 4. 如果需要安装超过 1GB 的文件，立即向我报告。
 
 ## 六、 执行要求
 在阅读完以上全部需求后，**请先不要直接开始写代码**。请先向我输出一份**分步开发计划**（例如：1. 搭建环境与 Maven 骨架；2. 实现基础无边框窗口；3. 实现配置文件读写与主题引擎...等），等待我确认计划无误后，你再开始逐步实施。
+
+## 七、可移植性与维护约定（2026-12-28 增补）
+
+- 所有项目脚本、Maven 配置与文档中不得写死某台机器上的绝对路径（包括 `D:\DSHEAC_Exchanger\...`）；Maven 本地仓库统一由 `.mvn/maven.config` 的 `-Dmaven.repo.local=envs/m2repo` 定位。
+- 依赖版本只在 `pom.xml` 的 `<properties>` 与插件版本中声明；升级依赖后必须更新 README / PRD 的版本说明并跑完单元测试与 UI 自检。
+- 从 GitHub 克隆后的项目必须可以通过 `. .\env.ps1` 或 `启动Jone.cmd` 自动补齐 `envs/` 并运行；`envs/` 属于本机生成物，不提交到 Git。
+- `tests/run-tests.ps1` 默认运行单元测试；涉及真实写入项目外目录的用例仅通过 `-Djone.externalPath=<可写目录>` 显式启用，默认按设计跳过，不得伪装为已通过。

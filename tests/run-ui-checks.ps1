@@ -62,7 +62,11 @@ try {
     }
 
     运行自检 '大时钟 33% / 30% 比例' @{ JONE_UI_SMOKE = 'clock' } {
-        param($行) $行.Contains('宽比 0.330') -and $行.Contains('高比 0.300')
+        param($行)
+    if ($行 -notmatch '宽比\s+([0-9.]+)，高比\s+([0-9.]+)') { return $false }
+    $宽比 = [double]$Matches[1]
+    $高比 = [double]$Matches[2]
+    ([Math]::Abs($宽比 - 0.33) -le 0.005) -and ([Math]::Abs($高比 - 0.30) -le 0.005)
     }
 
     运行自检 '主题热切换' @{ JONE_UI_SMOKE = 'theme' } {

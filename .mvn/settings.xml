@@ -8,16 +8,14 @@
   因此项目通过 .mvn/maven.config 指定本文件，完全替代用户级配置。
 
   两个必须点：
-  1. localRepository 指向项目内 envs/m2repo，绝不写 C 盘用户仓库；
+  1. 依赖仓库由 .mvn/maven.config 的 -Dmaven.repo.local 指向项目内 envs/m2repo，
+     这里不能再写死某台机器的绝对路径；
   2. 中央仓库走阿里云镜像，但只镜像 central，JitPack 保持直连。
   《TODO:若后续需要私有仓库，可在此追加 server 与 mirror 配置。》
 -->
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
           xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
           xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.2.0 https://maven.apache.org/xsd/settings-1.2.0.xsd">
-
-  <!-- 项目内本地仓库：所有依赖只落盘在工作区内部 -->
-  <localRepository>D:/DSHEAC_Exchanger/projs/Jone/envs/m2repo</localRepository>
 
   <mirrors>
     <!-- 只镜像中央仓库；JitPack 等其余仓库保持直连 -->

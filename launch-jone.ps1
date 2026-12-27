@@ -9,18 +9,19 @@
 #   若从受限/沙箱终端启动，子进程会继承低完整性令牌，只能写入授权目录。
 # ============================================================================
 
+$ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 
-if (-not (Test-Path 'envs\jdk\bin\java.exe')) {
-    Write-Host '【错误】未找到项目内 JDK，请确认 envs\jdk 已解压完成。' -ForegroundColor Red
+Write-Host '【信息】正在启动 Jone……' -ForegroundColor Green
+Write-Host '        使用项目内便携 JDK 与 Maven；首次使用会自动下载到 envs，不修改系统环境变量。'
+
+# 点源环境脚本（仅当前进程生效；envs 缺失时会自动初始化）
+. .\env.ps1
+
+if (-not (Get-Command mvn -ErrorAction SilentlyContinue)) {
+    Write-Host '【错误】便携环境尚未就绪，启动已中止，请查看上方日志。' -ForegroundColor Red
     exit 1
 }
-
-Write-Host '【信息】正在启动 Jone……' -ForegroundColor Green
-Write-Host '        使用项目内便携 JDK 与 Maven，不会修改系统环境变量。'
-
-# 点源环境脚本（仅当前进程生效）
-. .\env.ps1
 
 mvn javafx:run
 $退出码 = $LASTEXITCODE
