@@ -6,13 +6,24 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
 ```
 
+也可以只打其中一种产物：
+
+```powershell
+# 只打 MSI 安装包（不重建便携 zip / app-image）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1 -OnlyMsi
+
+# 只打便携 zip（不检查/下载 WiX，不重建 MSI）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1 -OnlyPortable
+```
+
+两个开关不能同时指定；都不指定时同时生成两种产物。只打一种时不会删除 `dist/` 中已有的另一种产物，`SHA256SUMS.txt` 会列出 `dist/` 里当前存在的同版本产物。
+
 脚本依次执行：
 
 1. `mvn -B -ntp -DskipTests package`：生成 GUI fat jar `target/Jone-gui.jar` 和 CLI jar `target/Jone-cli.jar`；
-2. `jpackage --type app-image`：生成免安装的 `dist/app-image/Jone/`；
-3. 清理测试数据、加入 `README-便携版.txt` 并压缩为 `dist/Jone-<version>-windows-x64-portable.zip`；
-4. 用 `jpackage --type msi` 和 WiX 3.14 生成 `dist/Jone-<version>.msi`；
-5. 生成 `dist/SHA256SUMS.txt`。
+2. 默认或 `-OnlyPortable`：`jpackage --type app-image` 生成免安装的 `dist/app-image/Jone/`，清理测试数据、加入 `README-便携版.txt` 并压缩为 `dist/Jone-<version>-windows-x64-portable.zip`；
+3. 默认或 `-OnlyMsi`：用 `jpackage --type msi` 和 WiX 3.14 生成 `dist/Jone-<version>.msi`；
+4. 生成 `dist/SHA256SUMS.txt`。
 
 ## 前置条件
 

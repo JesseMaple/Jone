@@ -130,3 +130,4 @@
 - **运行诊断**：`运行环境诊断` 的探针优先写 `jone.diagnosticDir`，不再让便携版往 C 盘用户目录写探针。
 - **java-options**：打包版本加 UTF-8 编码、`--enable-native-access=ALL-UNNAMED`、`-XX:-UsePerfData`。
 - **验收**：在真实 Windows 环境中验证（1）app-image 与从便携 zip 解压后的 `Jone.exe` 启动并截图成功；（2）运行后 `data/config.json`、临时/缓存目录位于程序目录，C 盘 `.openjfx` 与 `%LOCALAPPDATA%\Jone` 未变化（便携）；（3）MSI 通过 `msiexec /i` 安装、安装后的 `Jone.exe` 能启动并截图、`msiexec /x` 卸载后目录与卸载注册项清理；（4）打包脚本可重复运行并输出 SHA256。
+- **单独打包开关**：`build-windows.ps1` 支持 `-OnlyMsi`（只重建 MSI，不重建便携 zip/app-image）与 `-OnlyPortable`（只重建 app-image/zip，不检查或下载 WiX）；两者同时指定须报错；都不指定时同时生成两个产物。单独构建一种不得删除 `dist/` 中已有的另一种同版本产物；`SHA256SUMS.txt` 列出 `dist/` 当前存在的同版本产物。

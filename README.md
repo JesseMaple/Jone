@@ -122,6 +122,10 @@ Maven 中央仓库使用阿里云镜像（只在 `.mvn/settings.xml` 中配置�
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
+
+# 只生成其中一种
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1 -OnlyMsi
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1 -OnlyPortable
 ```
 
 脚本会执行 Maven `package`，然后通过 JDK 的 `jpackage` 生成两个发布包到 `dist/`：
@@ -137,6 +141,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps
 - 若把便携版放在只读目录（例如 `Program Files`），`Launcher` 会自动回退到 `%LOCALAPPDATA%\Jone` 存数据。
 - 安装版由 `Launcher` 在程序目录可写时使用 `安装目录\data`；只读安装目录则回退 `%LOCALAPPDATA%\Jone`。
 - `dist/` 不提交到 Git（体积大）；`packaging/build-windows.ps1` 可重复执行并重新计算校验值。
+- `-OnlyMsi` 只重建 MSI；`-OnlyPortable` 只重建便携 zip 且不要求 WiX；两者不能同时指定。单独打一种不会删除已有另一种产物，校验文件会列出当前存在的同版本产物。
 
 ---
 

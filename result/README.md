@@ -609,8 +609,8 @@ jone help
 
 | 文件 | 大小 | SHA-256 |
 |---|---:|---|
-| `dist/Jone-1.4.0.msi` | 62,756,750 bytes（约 59.85 MiB） | `b2729376cbda2208eb3fc58abb442868e7c23c0895d99480b763b1ce1617d1e6` |
-| `dist/Jone-1.4.0-windows-x64-portable.zip` | 61,242,990 bytes（约 58.41 MiB） | `cf9ce1b3b4136626b5c5fc306e3bb76467fafe60991d24031e6cc08e46dd16e3` |
+| `dist/Jone-1.4.0.msi` | 62,756,750 bytes（约 59.85 MiB） | `5902b550dab123df95c7fa59ec7bb1c72c2d6e39261220e1207c32b3870d1939` |
+| `dist/Jone-1.4.0-windows-x64-portable.zip` | 61,242,990 bytes（约 58.41 MiB） | `98be31a9d7381e8553ef9e75799adcd4c9e08115e5300b1b32c31fec2b9d6e05` |
 | `dist/SHA256SUMS.txt` | 183 bytes | 上述两行校验值 |
 
 打包命令：`powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1`。脚本 Maven package → jpackage app-image → Compress-Archive → jpackage+WiX3.14 MSI → SHA256；WiX 便携解压在 `envs/wix`，不全局安装。`dist/` 被 `.gitignore` 排除。
@@ -633,6 +633,17 @@ jone help
 - **便携 zip**：用 Expand-Archive 解压到 `target/portable-test`，运行 `Jone.exe`，退出码 0，截图成功，`data/config.json` 存在；C 盘 `.openjfx` 未变化、`%LOCALAPPDATA%\Jone` 不存在、`C:\Users\JokerChau\config.json` 不存在。zip 的 `testzip()` 返回 None（无损坏）。
 - **MSI**：用 `msiexec /i Jone-1.4.0.msi /qn /norestart` 按用户静默安装，退出码 0；安装到 `C:\Users\JokerChau\AppData\Local\Jone`，卸载注册项显示 `DisplayName=Jone`、`DisplayVersion=1.4.0`。运行安装后的 `Jone.exe`，退出码 0，截图生成，`data/config.json` 存在。随后 `msiexec /x {713A0ED6-D360-3003-A86F-3CACF27AAFA4} /qn /norestart` 卸载，退出码 0，安装目录与卸载注册项均消失。测试后没有残留运行进程。
 - **打包脚本**：最终脚本执行退出码 0；重复执行会清理并重建 app-image、便携 zip、MSI、SHA256。
+
+### 4. 单独打包开关（后续补充）
+
+`packaging/build-windows.ps1` 新增三个开关状态：
+
+- 不带开关：两个产物都生成；
+- `-OnlyMsi`：只重建 MSI，不重建 app-image / 便携 zip；保留已有 zip；
+- `-OnlyPortable`：只重建 app-image / 便携 zip，不检查或下载 WiX、不重建 MSI；保留已有 MSI；
+- 两者同时指定：脚本立即报错退出（退出码 1）。
+
+实测：`-OnlyPortable` 退出码 0，便携 zip 时间戳更新、MSI 时间戳不变；`-OnlyMsi` 退出码 0，MSI 时间戳更新、便携 zip 时间戳不变；两者同时指定退出码 1 并输出明确中文错误。`SHA256SUMS.txt` 在每次运行结束时列出 `dist/` 中当前存在的同版本产物，所以单独打包时仍保持完整有效。此次重建后两个产物的 SHA-256 已更新为上表当前值（大小仍为 62,756,750 / 61,242,990 bytes）。
 
 ### 4. 已知边界
 
