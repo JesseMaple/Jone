@@ -44,6 +44,11 @@ public final class ConfigStore {
      * 应用通过 mvn javafx:run 启动时，工作目录即项目根目录。
      */
     public static String 默认配置路径() {
+        // 打包版 Launcher 会把 jone.dataDir 指向便携 data/ 或 %LOCALAPPDATA%\Jone。
+        String 外部数据目录 = System.getProperty("jone.dataDir");
+        if (外部数据目录 != null && !外部数据目录.isBlank()) {
+            return Path.of(外部数据目录, 默认配置文件名).toString();
+        }
         return Path.of(System.getProperty("user.dir"), 默认配置文件名).toString();
     }
 

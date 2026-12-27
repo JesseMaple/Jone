@@ -14,6 +14,7 @@
 #   - envs 不进 Git；首次使用或 envs 不完整时自动调用 setup-env.ps1 下载。
 # ============================================================================
 
+param([switch]$Quiet)
 $项目根 = $PSScriptRoot
 
 $jdk目录 = Join-Path $项目根 'envs\jdk'
@@ -24,7 +25,9 @@ $仓库目录 = Join-Path $项目根 'envs\m2repo'
 
 # GitHub 克隆下来的仓库不含 envs（.gitignore 已排除）。首次使用时自动初始化。
 if (-not (Test-Path -LiteralPath $java程序) -or -not (Test-Path -LiteralPath $mvn程序)) {
-    Write-Host '【信息】检测到便携环境不完整，开始初始化（首次需要下载 JDK 25 和 Maven）……' -ForegroundColor Cyan
+    if (-not $Quiet) {
+        Write-Host '【信息】检测到便携环境不完整，开始初始化（首次需要下载 JDK 25 和 Maven）……' -ForegroundColor Cyan
+    }
     & (Join-Path $项目根 'setup-env.ps1')
 }
 
@@ -56,8 +59,10 @@ try {
     Write-Host '【提示】当前终端不支持设置 UTF-8 输出编码，中文可能显示异常。' -ForegroundColor Yellow
 }
 
-Write-Host '【成功】Jone 项目环境已在当前会话生效（不会污染系统环境变量）：' -ForegroundColor Green
-Write-Host "        JAVA_HOME  = $env:JAVA_HOME"
-Write-Host "        MAVEN_HOME = $env:MAVEN_HOME"
-Write-Host "        Maven 仓库 = $仓库目录"
-Write-Host '        常用命令   ：mvn -v / mvn test / mvn javafx:run'
+if (-not $Quiet) {
+    Write-Host '【成功】Jone 项目环境已在当前会话生效（不会污染系统环境变量）：' -ForegroundColor Green
+    Write-Host "        JAVA_HOME  = $env:JAVA_HOME"
+    Write-Host "        MAVEN_HOME = $env:MAVEN_HOME"
+    Write-Host "        Maven 仓库 = $仓库目录"
+    Write-Host '        常用命令   ：mvn -v / mvn test / mvn javafx:run'
+}

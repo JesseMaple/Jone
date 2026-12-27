@@ -84,12 +84,70 @@ Maven 中央仓库使用阿里云镜像（只在 `.mvn/settings.xml` 中配置�
 
 ---
 
+## ⌨️ 命令行模式
+
+命令行模式不开 JavaFX 窗口，不读写 `config.json`，适合脚本 / 批处理 / CI。在项目根目录（或任意目录用完整路径调用）：
+
+```powershell
+# 单文件转换（不指定 --output 则输出到源文件同目录）
+.\jone.cmd convert 学生.csv --to json
+.\jone.cmd convert 学生.csv --to json --output 学生.json
+
+# 覆盖已有目标（覆盖前自动备份为 .jone.bak）
+.\jone.cmd convert 配置.yaml --to toml --overwrite
+
+# 批量 / 文件夹：输出到各自源文件同目录，不支持 --output
+.\jone.cmd convert .\test_data --to json
+
+# 覆盖后的撤销、只读预览
+.\jone.cmd undo 学生.json
+.\jone.cmd preview 配置.json
+.\jone.cmd preview 配置.json --tree
+
+# 列出支持的格式、查看帮助
+.\jone.cmd formats
+.\jone.cmd help
+```
+
+- 参数：`--to`/`-t` 目标格式；`--output`/`-o` 仅单文件可用；`--overwrite`/`-f` 覆盖（自动备份）。默认不覆盖并生成 `_1`、`_2` 序号；源格式与目标格式相同的文件会标为跳过。
+- 退出码：`0` = 成功（含仅跳过），`1` = 转换/撤销失败或输入不存在，`2` = 命令参数错误。错误写到 stderr，结果写到 stdout。
+- `jone.cmd` 会自动准备便携环境；首次调用或源码变化时会执行 Maven `package`，生成可独立运行的 `target/Jone-cli.jar`（仅打包转换所需的 Gson、SnakeYAML、tomlj，不启动或打包 JavaFX 依赖）。也可以直接 `java -jar target\Jone-cli.jar ...`。
+- 相对输入/输出路径按**你当前所在目录**解析；`jone.cmd` 不会把你切到项目目录。需要静默准备环境时用 `env.ps1 -Quiet`。
+
+---
+
+## 📦 Windows 打包（MSI 安装包 + 免安装便携版）
+
+在项目根目录执行：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1
+```
+
+脚本会执行 Maven `package`，然后通过 JDK 的 `jpackage` 生成两个发布包到 `dist/`：
+
+| 产物 | 说明 |
+|---|---|
+| `Jone-<版本>.msi` | Windows 安装包：按用户安装，可选安装目录，创建桌面/开始菜单快捷方式和卸载项；内置裁剪后的 Java 运行时，无需另装 JDK |
+| `Jone-<版本>-windows-x64-portable.zip` | 免安装便携版：解压后双击 `Jone.exe`；不安装、不写注册表 |
+| `SHA256SUMS.txt` | 两个产物的 SHA-256 校验值 |
+
+- 安装包使用 **WiX 3.14**（脚本自动下载二进制到 `envs/wix`，不全局安装）。安装包本身由 jpackage 生成，生成 MSI/exe 的标准工具链会注册卸载项。
+- **便携版默认数据自包含**：首次启动在 `Jone.exe` 旁创建 `data/`，`config.json`、临时文件、JavaFX/JNA 本地库缓存全部放在里面；不写 `C:\Users\<你>\.openjfx`、不写 `%LOCALAPPDATA%\Jone`。已实测从 zip 解压运行后 C 盘这两个位置均未变化。
+- 若把便携版放在只读目录（例如 `Program Files`），`Launcher` 会自动回退到 `%LOCALAPPDATA%\Jone` 存数据。
+- 安装版由 `Launcher` 在程序目录可写时使用 `安装目录\data`；只读安装目录则回退 `%LOCALAPPDATA%\Jone`。
+- `dist/` 不提交到 Git（体积大）；`packaging/build-windows.ps1` 可重复执行并重新计算校验值。
+
+---
+
 ## 🛠️ 项目架构
 
 项目遵循解耦原则：转换服务对外接口只传原生数据类型（`String` / `boolean`）和纯字符串错误信息，不暴露自定义实体。
 
     src/com/jone
     ├── App.java                  # 应用入口与自动化自检调度器
+    ├── Launcher.java             # jpackage 打包版入口：数据目录/缓存重定向
+    ├── CliMain.java              # 命令行入口：convert/preview/undo/formats/help
     ├── config/
     │   └── ConfigStore.java      # Json 读写：点号键、原子落盘
     ├── convert/
@@ -129,6 +187,10 @@ Maven 中央仓库使用阿里云镜像（只在 `.mvn/settings.xml` 中配置�
     .mvn/                         # Maven 项目级配置（镜像与本地仓库位置）
     env.ps1                       # 当前会话环境 + 首次自动初始化
     setup-env.ps1                 # 下载便携 JDK / Maven 的初始化脚本
+    jone.cmd / jone.ps1           # 命令行启动器（按需构建 target/Jone-cli.jar）
+    packaging/
+    └── build-windows.ps1         # 一键生成 MSI + 便携 zip + SHA256
+    dist/                         # 本地生成、被 .gitignore 排除的发布产物
     pom.xml
 
 ---
@@ -159,7 +221,7 @@ Maven 中央仓库使用阿里云镜像（只在 `.mvn/settings.xml` 中配置�
 ## 🧪 测试与验收
 
 ```powershell
-# 单元测试（65 项：64 通过，1 项外部目录写入用例默认按设计跳过）
+# 单元测试（74 项：73 通过，1 项外部目录写入用例默认按设计跳过）
 .\tests\run-tests.ps1
 
 # 界面交互自检（10 项，会真实启动 JavaFX 应用）
@@ -169,6 +231,8 @@ Maven 中央仓库使用阿里云镜像（只在 `.mvn/settings.xml` 中配置�
 `run-tests.ps1` 等价于激活 `env.ps1` 后执行 `mvn -B -ntp test`。其中“写入任意外部目录”的用例只有显式传入 `-Djone.externalPath=<可写目录>` 才会启用；默认跳过它不会影响其他测试。
 
 界面自检会验证侧边栏 0.2 秒悬停展开、大时钟宽高比例、主题热切换、格式切换持久化、标题栏窗口按钮、覆盖确认弹窗、“不覆盖生成序号”转换链、批量拖入/源格式自动识别/覆盖备份/撤销、从转换页点「返回主页」回到主页，以及预览表格/树形切换、行列摘要、解析错误与 TOML 可选。
+
+命令行模式另有独立的单元测试覆盖（`tests/java/com/jone/CliMainTest.java`），验证 `help`、`formats`、参数错误码、单文件/批量/文件夹转换、`--overwrite` 备份、`undo`、同格式跳过、`preview` 表格/树形、坏文件退出码等。
 
 验收报告在 [result/README.md](result/README.md)。本地验收截图生成于 `test_data/snapshots/`，该目录被忽略，不随仓库上传。
 

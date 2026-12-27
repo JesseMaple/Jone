@@ -107,3 +107,26 @@
 - **解析错误**：预览接口返回中文解析错误；单文件解析失败时确认按钮不得开始覆盖/写入流程；批量时逐文件结果至少要在队列中显示失败原因。
 - **预览不写盘**：预览只能读取源文件并解析，不得创建输出文件、备份或改变配置。
 - **验收**：单元测试覆盖每种新格式的解析/生成、典型互转、非法输入中文错误、TOML/XML/Properties/INI 关键往返，以及预览表格/树形文本、行列数/节点摘要、解析错误；UI 自检新增预览表格/树形/错误拦截及 TOML 可选检查。默认单测至少 65 项（64 通过 + 1 项外部目录按设计跳过），UI 自检 10 项。
+
+## 十、命令行模式（2026-12-28 新增）
+
+- **入口**：新增 `CliMain`，不继承 `Application`、不初始化 JavaFX、不读写 `config.json`；根目录提供 `jone.cmd` 与 `jone.ps1` 包装器。
+- **子命令**：`jone convert ...`、`jone preview <文件> [--tree]`、`jone undo <目标文件>`、`jone formats`、`jone help`。帮助/格式列表不读取或修改配置。
+- **convert 参数**：至少一个输入（文件或递归文件夹）；`--to`/`-t` 必填且支持七种格式（大小写不敏感）；`--output`/`-o` 仅单文件可用；`--overwrite`/`-f` 覆盖已有目标并沿用 `.jone.bak` 自动备份。默认不覆盖、自动生成 `_1`/`_2`；源格式与目标格式相同的文件跳过并标注。
+- **输出与退出码**：结果写 stdout，错误写 stderr；`0` 成功（允许有跳过项），`1` 转换/撤销失败或输入不存在，`2` 命令参数错误。批量中单文件失败不中断其余文件，退出码为 1。
+- **路径**：相对输入/输出路径按调用者当前目录解析；包装器不得改变调用者的工作目录。`--output` 在批量或文件夹输入时必须报参数错误 2。
+- **构建与启动**：`jone.cmd` 使用项目便携 JDK/Maven，按需执行 Maven `package` 生成 `target/Jone-cli.jar`；该独立 jar 仅包含 CLI 所需运行库（Gson、SnakeYAML、tomlj）和本项目类，不打包 JavaFX 依赖。若源码或 pom 比 jar 新则自动重建。
+- **静默环境**：`env.ps1 -Quiet` 不打印环境摘要，保证脚本输出可解析；首次初始化/下载日志允许输出。
+- **验收**：`CliMainTest` 覆盖 help/formats、未知命令/选项/目标格式参数错误码、基本转换与 `--output`、默认不覆盖加序号、`--overwrite` 备份、`undo`、目录递归批量、批量禁止 `--output`、同格式跳过、preview 表格/树形与坏文件、输入不存在。默认单元测试至少 74 项（73 通过 + 1 项外部目录按设计跳过），UI 自检 10 项；另在真实 shell 中验证 `jone.cmd` 从其他目录以相对路径调用及缺 jar 时自动构建。
+
+## 十一、Windows 分发与便携性（2026-12-28 新增）
+
+- **打包脚本**：`packaging/build-windows.ps1` 一键执行 Maven `package`、jpackage app-image、便携 zip、jpackage + WiX 3.14 MSI，并生成 `dist/SHA256SUMS.txt`。产物放 `dist/`，不进 Git。
+- **打包入口**：GUI 打包使用 `Launcher`（继承 Application 的 `App` 由它通过 `Application.launch` 启动），所有运行依赖打进 `target/Jone-gui.jar`；不改变开发期 `mvn javafx:run` 入口。
+- **MSI 安装包**：按用户安装、可选目录、创建桌面/开始菜单快捷方式和卸载项；使用 WiX 3.14 二进制放 `envs/wix`（不全局安装）。项目版本 1.4.0 的 MSI 要能静默安装、启动并卸载成功。
+- **便携 app-image**：`--type app-image` 生成免安装目录并压缩为 `Jone-<版本>-windows-x64-portable.zip`；运行 `Jone.exe` 不安装、不写注册表。
+- **数据与缓存隔离**：`Launcher` 读取 `jpackage.app-path`；当程序目录可写（便携版）时，`jone.dataDir` 指向程序目录的 `data/`，`jone.diagnosticDir`、`java.io.tmpdir`、`jna.tmpdir`、`javafx.cachedir` 同步指向 `data` 内子目录。这样配置、临时文件、JavaFX/JNA 缓存不写 `C:\Users\<用户>\.openjfx` 或 `%LOCALAPPDATA%\Jone`。程序目录只读时回退 `%LOCALAPPDATA%\Jone`。
+- **ConfigStore**：`默认配置路径()` 优先使用 `jone.dataDir` 系统属性（打包版）；未设置时保持 `user.dir/config.json`（开发运行）。
+- **运行诊断**：`运行环境诊断` 的探针优先写 `jone.diagnosticDir`，不再让便携版往 C 盘用户目录写探针。
+- **java-options**：打包版本加 UTF-8 编码、`--enable-native-access=ALL-UNNAMED`、`-XX:-UsePerfData`。
+- **验收**：在真实 Windows 环境中验证（1）app-image 与从便携 zip 解压后的 `Jone.exe` 启动并截图成功；（2）运行后 `data/config.json`、临时/缓存目录位于程序目录，C 盘 `.openjfx` 与 `%LOCALAPPDATA%\Jone` 未变化（便携）；（3）MSI 通过 `msiexec /i` 安装、安装后的 `Jone.exe` 能启动并截图、`msiexec /x` 卸载后目录与卸载注册项清理；（4）打包脚本可重复运行并输出 SHA256。

@@ -49,7 +49,12 @@ public final class 运行环境诊断 {
     }
 
     private static boolean 探测受限() {
-        String 主目录 = System.getProperty("user.home");
+        // 打包版 Launcher 会把诊断探针目录指向应用数据目录（便携版为程序目录），
+        // 避免便携版为了检测受限环境而往 C 盘用户目录写探针文件。
+        String 主目录 = System.getProperty("jone.diagnosticDir");
+        if (主目录 == null || 主目录.isBlank()) {
+            主目录 = System.getProperty("user.home");
+        }
         if (主目录 == null || 主目录.isBlank()) {
             return false;
         }

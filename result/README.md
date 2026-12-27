@@ -1,4 +1,4 @@
-# Jone 验收报告
+﻿# Jone 验收报告
 
 > 跨格式配置文件转换工具 · JavaFX 桌面端
 > 初版验收：2026-10-27 · 维护复验：2026-12-28
@@ -555,3 +555,87 @@ BUILD SUCCESS
 ```
 
 - UI 自检现为 10 项：新增预览自检验证 TOML 可选、表格 2 行 × 2 列、树形切换、坏 JSON 显示解析错误且确认不会写入；原有 9 项全部回归通过。
+
+---
+
+## 十三、2026-12-28 功能扩展：命令行模式
+
+本节记录 v1.4 的新增能力（命令行模式）。
+
+### 1. 实现
+
+| 项目 | 内容 |
+|---|---|
+| 入口 | `src/com/jone/CliMain.java`，不继承 `Application`，不启动或初始化 JavaFX |
+| 启动器 | `jone.cmd`（ASCII）→ `jone.ps1`（UTF-8 BOM，保留调用者当前目录）→ JDK 运行 `target/Jone-cli.jar` |
+| 独立 jar | `maven-shade-plugin:3.6.2` 在 `package` 阶段输出 `target/Jone-cli.jar`，仅打包 gson / snakeyaml / tomlj 和本项目类，不打包 JavaFX |
+| 环境 | `env.ps1 -Quiet` 静默设置便携 JDK/Maven 会话环境；`jone.cmd` 在缺 jar 或源码/pom 更新时自动执行 Maven package |
+| 配置隔离 | CLI 不读写 `config.json`，不弹任何 GUI 窗口 |
+
+支持的命令：
+
+```text
+jone convert <文件或文件夹...> --to <格式> [--output <文件>] [--overwrite]
+jone preview <文件> [--tree]
+jone undo <被覆盖的目标文件>
+jone formats
+jone help
+```
+
+- `--to/-t` 七种格式（大小写不敏感）；`--output/-o` 仅单文件可用；`--overwrite/-f` 覆盖前自动 `.jone.bak` 备份；默认不覆盖并生成 `_1` 序号。
+- 批量/文件夹递归收集所有受支持格式，结果输出到各源文件同目录；单文件失败不中断其余文件。
+- 源格式=目标格式的文件跳过并在 stdout 标注，不算失败。
+- stdout 输出成功/跳过/完成摘要；stderr 输出失败/参数错误。
+- 退出码：0 成功（允许有跳过项），1 转换/撤销失败或输入/输出路径问题，2 参数/用法错误。
+- 相对路径按调用者当前目录解析；`jone.cmd` 只在构建时临时进入项目根目录。
+
+### 2. 新增测试与实测
+
+- 新增 `CliMainTest` 9 项：无参数/help、formats、未知命令/缺少目标/未知目标/未知选项（均退出码 2）、默认输出与 `--output`、默认不覆盖加序号、`--overwrite` 备份 + `undo` 恢复 + 再次 undo 失败、目录递归批量及批量禁止 `--output`、同格式跳过、preview 表格/树形/坏文件、输入不存在。
+- `mvn -B -ntp test`：**74 项，0 失败，1 项按设计跳过，BUILD SUCCESS**（原 65 + 新增 9；默认 73 通过）。
+- UI 自检仍为 10 项全部通过（CLI 不新增 GUI 检查）。
+- 真实 shell 验证：
+  - `jone.cmd convert 学生.csv --to json`（在另一个目录用相对路径调用）成功，输出正确且中文正常；
+  - 删除 `target/Jone-cli.jar` 后直接执行 `jone.cmd formats` 会自动用 Maven `package` 重建 jar（1.46MB 左右），退出码 0，列出七种格式；
+  - 直接 `java -jar target/Jone-cli.jar preview/convert/undo` 实测退出码分别为 0/0/0，坏 JSON preview 返回 1。
+
+---
+
+## 十四、2026-12-28 Windows 发布包：MSI 安装包与免安装便携 zip
+
+本节记录 v1.4.0 的 Windows 分发验证（打包修正在打包脚本内，产物不入 Git）。
+
+### 1. 产物
+
+| 文件 | 大小 | SHA-256 |
+|---|---:|---|
+| `dist/Jone-1.4.0.msi` | 62,756,750 bytes（约 59.85 MiB） | `b2729376cbda2208eb3fc58abb442868e7c23c0895d99480b763b1ce1617d1e6` |
+| `dist/Jone-1.4.0-windows-x64-portable.zip` | 61,242,990 bytes（约 58.41 MiB） | `cf9ce1b3b4136626b5c5fc306e3bb76467fafe60991d24031e6cc08e46dd16e3` |
+| `dist/SHA256SUMS.txt` | 183 bytes | 上述两行校验值 |
+
+打包命令：`powershell -NoProfile -ExecutionPolicy Bypass -File .\packaging\build-windows.ps1`。脚本 Maven package → jpackage app-image → Compress-Archive → jpackage+WiX3.14 MSI → SHA256；WiX 便携解压在 `envs/wix`，不全局安装。`dist/` 被 `.gitignore` 排除。
+
+### 2. 打包实现
+
+- 新增 `Launcher`：打包版入口，调用 `Application.launch(App.class, args)`（避免 Application 子类直接作为主类时的 JavaFX 启动检查）；普通开发仍用 `App.main`。
+- `jpackage` 给打包启动器设置 `jpackage.app-path`。`Launcher` 据此判断：
+  - 程序目录可写（便携 app-image / 按用户安装到可写目录）→ `data/` 在程序目录，包括 `config.json`、`tmp/`、`cache/`；
+  - 程序目录只读（如 Program Files）→ 回退 `%LOCALAPPDATA%\Jone`。
+- `Launcher` 在 JavaFX 启动前设置 `jone.dataDir`、`jone.diagnosticDir`、`java.io.tmpdir`、`jna.tmpdir`、`javafx.cachedir`，并让 `ConfigStore.默认配置路径()` 优先用 `jone.dataDir`，让运行环境诊断的探针优先写 `jone.diagnosticDir`。
+- GUI fat jar `target/Jone-gui.jar`（约 15.4MB）由 shade 第二执行打包全部运行依赖（Gson/SnakeYAML/tomlj/JNA/jSystemThemeDetector/JavaFX 等）；CLI thin/fat jar 不受影响。
+- jpackage 共用 java-options：UTF-8 编码、`--enable-native-access=ALL-UNNAMED`、`-XX:-UsePerfData`。
+- MSI 选项：按用户安装（`--win-per-user-install`）、可选目录、桌面快捷方式、开始菜单 Jone 分组、卸载项、固定 upgrade UUID。
+- 便携 app-image 清理 `data/`、`test-shot/` 后写入 `README-便携版.txt`，再压缩 zip（zip 内顶层为 `Jone/`，269 个条目）。
+
+### 3. 实测验证
+
+- **便携 app-image**：运行 `dist\app-image\Jone\Jone.exe`，退出码 0，截图生成；`data/config.json`、`data/cache`、`data/tmp` 均位于程序目录；`C:\Users\JokerChau\.openjfx` 最后修改时间未变化；`%LOCALAPPDATA%\Jone` 不存在。
+- **便携 zip**：用 Expand-Archive 解压到 `target/portable-test`，运行 `Jone.exe`，退出码 0，截图成功，`data/config.json` 存在；C 盘 `.openjfx` 未变化、`%LOCALAPPDATA%\Jone` 不存在、`C:\Users\JokerChau\config.json` 不存在。zip 的 `testzip()` 返回 None（无损坏）。
+- **MSI**：用 `msiexec /i Jone-1.4.0.msi /qn /norestart` 按用户静默安装，退出码 0；安装到 `C:\Users\JokerChau\AppData\Local\Jone`，卸载注册项显示 `DisplayName=Jone`、`DisplayVersion=1.4.0`。运行安装后的 `Jone.exe`，退出码 0，截图生成，`data/config.json` 存在。随后 `msiexec /x {713A0ED6-D360-3003-A86F-3CACF27AAFA4} /qn /norestart` 卸载，退出码 0，安装目录与卸载注册项均消失。测试后没有残留运行进程。
+- **打包脚本**：最终脚本执行退出码 0；重复执行会清理并重建 app-image、便携 zip、MSI、SHA256。
+
+### 4. 已知边界
+
+- 便携版避开的是 Jone/JVM/JavaFX/JNA 的应用级写入（配置、临时、缓存不落 C 盘用户目录），不承诺操作系统或其他组件自身不会写系统临时目录。
+- 便携版文件夹若放在只读目录会按设计回退 `%LOCALAPPDATA%\Jone`；要保证自包含，请放在可写位置。
+- 安装版（per-user MSI）的安装目录位于 AppData，由 jpackage 注册卸载项；这是安装包语义，与便携版不同。
