@@ -22,7 +22,14 @@ import javafx.stage.Stage;
 import javafx.stage.Window;
 import javafx.util.Duration;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * 应用入口：加载配置 → 构建主窗口 → 显示。
@@ -143,6 +150,16 @@ public class App extends Application {
             return;
         }
 
+        if ("batch".equals(模式)) {
+            运行批量自检(窗口);
+            return;
+        }
+
+        if ("back".equals(模式)) {
+            运行返回主页自检(窗口);
+            return;
+        }
+
         Node 感应区 = 场景.lookup("#侧边栏感应区");
         if (感应区 == null) {
             System.out.println("【自检】未找到侧边栏感应区：失败");
@@ -233,6 +250,120 @@ public class App extends Application {
             Platform.exit();
         });
         检查.play();
+    }
+
+    /**
+     * 批量自检：拖入两个普通文件（其中一个是无扩展名 JSON）和一个文件夹，
+     * 验证源格式自动识别、批量输出、第二次覆盖产生的备份、以及撤销恢复。
+     */
+    private void 运行批量自检(主窗口 窗口) {
+        窗口.打开页面("converter");
+        PauseTransition 准备 = new PauseTransition(Duration.millis(600));
+        准备.setOnFinished(事件 -> {
+            转换页 页 = 窗口.取当前转换页();
+            if (页 == null) {
+                System.out.println("【自检】批量转换 + 自动识别 + 备份撤销：失败");
+                Platform.exit();
+                return;
+            }
+            Path 临时目录 = null;
+            String 详情 = "";
+            boolean 通过 = false;
+            try {
+                临时目录 = Path.of("target", "ui-batch-smoke-" + System.nanoTime())
+                        .toAbsolutePath().normalize();
+                Path 子目录 = 临时目录.resolve("嵌套");
+                Files.createDirectories(子目录);
+                Path 甲 = 临时目录.resolve("甲.csv");
+                Path 乙 = 临时目录.resolve("乙");
+                Path 丙 = 子目录.resolve("丙.csv");
+                Files.writeString(甲, "姓名,年龄\n张三,18\n", StandardCharsets.UTF_8);
+                Files.writeString(乙, "{\"姓名\":\"李四\",\"年龄\":20}", StandardCharsets.UTF_8);
+                Files.writeString(丙, "姓名,年龄\n王五,22\n", StandardCharsets.UTF_8);
+
+                页.设置格式(false, "YAML");
+                boolean 接收 = 页.接收外部文件(List.of(甲.toFile(), 乙.toFile(), 子目录.toFile()));
+                boolean 队列正确 = 接收 && 页.当前已选文件列表().length == 3;
+                String 首次错误 = 队列正确 ? 页.执行并显示(false) : "队列未就绪";
+                Path 甲结果 = 临时目录.resolve("甲.yaml");
+                Path 乙结果 = 临时目录.resolve("乙.yaml");
+                Path 丙结果 = 子目录.resolve("丙.yaml");
+                boolean 首次成功 = 首次错误.isEmpty()
+                        && Files.isRegularFile(甲结果) && Files.isRegularFile(乙结果) && Files.isRegularFile(丙结果);
+
+                String 二次错误 = 首次成功 ? 页.执行并显示(true) : "首次转换未成功";
+                int 备份数量 = 页.当前可撤销数量();
+                boolean 二次成功 = 二次错误.isEmpty() && 备份数量 == 3
+                        && com.jone.convert.ConversionService.存在备份(甲结果.toString())
+                        && com.jone.convert.ConversionService.存在备份(乙结果.toString())
+                        && com.jone.convert.ConversionService.存在备份(丙结果.toString());
+
+                String 撤销错误 = 二次成功 ? 页.撤销覆盖并显示() : "二次覆盖未成功";
+                boolean 撤销成功 = 撤销错误.isEmpty() && 页.当前可撤销数量() == 0
+                        && !com.jone.convert.ConversionService.存在备份(甲结果.toString())
+                        && Files.isRegularFile(甲结果);
+
+                通过 = 队列正确 && 首次成功 && 二次成功 && 撤销成功;
+                详情 = "（队列 " + 页.当前已选文件列表().length + " 个，二次覆盖备份 " + 备份数量 + " 个）";
+            } catch (RuntimeException | IOException 异常) {
+                异常.printStackTrace();
+                详情 = "（异常：" + 异常.getClass().getSimpleName() + "）";
+            } finally {
+                删除目录(临时目录);
+            }
+            System.out.println("【自检】批量转换 + 自动识别 + 备份撤销："
+                    + (通过 ? "通过" : "失败") + 详情);
+            Platform.exit();
+        });
+        准备.play();
+    }
+
+    private void 删除目录(Path 目录) {
+        if (目录 == null || !Files.exists(目录)) {
+            return;
+        }
+        try (Stream<Path> 路径流 = Files.walk(目录)) {
+            路径流.sorted(Comparator.reverseOrder()).forEach(路径 -> {
+                try {
+                    Files.deleteIfExists(路径);
+                } catch (IOException 忽略) {
+                    // 自检临时目录清理失败不应影响测试结果输出
+                }
+            });
+        } catch (IOException | UncheckedIOException 忽略) {
+            // 同上：只清理 target 下的自检目录
+        }
+    }
+
+    /** 返回主页自检：进入转换页 → 点击「返回主页」→ 确认重新出现大时钟主页。 */
+    private void 运行返回主页自检(主窗口 窗口) {
+        窗口.打开页面("converter");
+        PauseTransition 准备 = new PauseTransition(Duration.millis(600));
+        准备.setOnFinished(事件 -> {
+            转换页 页 = 窗口.取当前转换页();
+            if (页 == null) {
+                System.out.println("【自检】转换页返回主页：失败");
+                Platform.exit();
+                return;
+            }
+            Node 节点 = 页.lookup("#返回主页按钮");
+            if (!(节点 instanceof Button 返回按钮)) {
+                System.out.println("【自检】转换页返回主页：失败");
+                Platform.exit();
+                return;
+            }
+            返回按钮.fire();
+            PauseTransition 检查 = new PauseTransition(Duration.millis(500));
+            检查.setOnFinished(事件2 -> {
+                boolean 回到主页 = 窗口.取当前转换页() == null
+                        && 窗口.主页时钟自检().contains("宽比");
+                System.out.println("【自检】转换页返回主页："
+                        + (回到主页 ? "通过" : "失败"));
+                Platform.exit();
+            });
+            检查.play();
+        });
+        准备.play();
     }
 
     /**

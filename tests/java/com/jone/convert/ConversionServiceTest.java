@@ -11,7 +11,9 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -397,5 +399,113 @@ class ConversionServiceTest {
         } finally {
             Files.deleteIfExists(目标);
         }
+    }
+
+    // ------------------------------------------------------------------
+    // 覆盖前备份与撤销
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("覆盖已有目标前应自动备份原内容到 .jone.bak")
+    void 覆盖前自动备份() throws IOException {
+        Path 源 = 写入("备份测试.csv", "姓名\n张三\n");
+        Path 目标 = 写入("备份测试.json", "旧 JSON 内容");
+
+        assertEquals("", ConversionService.转换(源.toString(), 目标.toString(), true));
+
+        Path 备份 = Path.of(ConversionService.备份路径(目标.toString()));
+        assertTrue(Files.isRegularFile(备份), "应生成 .jone.bak");
+        assertEquals("旧 JSON 内容", 读取(备份), "备份应保留覆盖前的原内容");
+        assertTrue(ConversionService.存在备份(目标.toString()));
+        assertTrue(读取(目标).contains("张三"), "目标应是新内容");
+    }
+
+    @Test
+    @DisplayName("新建目标或选择不覆盖时，不应产生 .jone.bak")
+    void 未覆盖时不备份() throws IOException {
+        Path 源 = 写入("不覆盖.csv", "x\n1\n");
+        Path 新建目标 = 工作目录.resolve("新建.json");
+        assertEquals("", ConversionService.转换(源.toString(), 新建目标.toString(), true));
+        assertFalse(ConversionService.存在备份(新建目标.toString()), "新建目标没有旧内容可备份");
+
+        Path 已有目标 = 写入("不覆盖.json", "旧内容");
+        assertEquals("", ConversionService.转换(源.toString(), 已有目标.toString(), false));
+        assertFalse(ConversionService.存在备份(已有目标.toString()), "选择不覆盖时原文件没有被动过");
+        assertTrue(Files.exists(工作目录.resolve("不覆盖_1.json")), "应生成序号文件");
+    }
+
+    @Test
+    @DisplayName("撤销覆盖应恢复旧内容并消耗备份；再次撤销应给出中文提示")
+    void 撤销覆盖恢复旧内容() throws IOException {
+        Path 源 = 写入("撤销测试.csv", "姓名\n李四\n");
+        Path 目标 = 写入("撤销测试.json", "旧内容");
+
+        assertEquals("", ConversionService.转换(源.toString(), 目标.toString(), true));
+        assertFalse(读取(目标).contains("旧内容"), "覆盖后目标应是新内容");
+
+        assertEquals("", ConversionService.撤销覆盖(目标.toString()));
+        assertEquals("旧内容", 读取(目标), "撤销后应恢复原内容");
+        assertFalse(ConversionService.存在备份(目标.toString()), "撤销成功后备份应被删除");
+        assertTrue(ConversionService.撤销覆盖(目标.toString()).contains("没有可撤销的备份"));
+    }
+
+    @Test
+    @DisplayName("多次覆盖只保留最近一次旧版本，撤销恢复它")
+    void 多次覆盖撤销回上一版() throws IOException {
+        Path 源 = 写入("多次.csv", "x\n1\n");
+        Path 目标 = 写入("多次.json", "版本一");
+        assertEquals("", ConversionService.转换(源.toString(), 目标.toString(), true));
+        assertEquals("", ConversionService.转换(源.toString(), 目标.toString(), true));
+        assertEquals("", ConversionService.撤销覆盖(目标.toString()));
+        assertTrue(读取(目标).contains("\"x\": \"1\""), "应恢复到最近一次覆盖前的版本");
+    }
+
+    // ------------------------------------------------------------------
+    // 自动识别源格式
+    // ------------------------------------------------------------------
+
+    @Test
+    @DisplayName("扩展名未知时，应按内容识别 JSON、YAML 与 CSV")
+    void 内容识别格式() throws IOException {
+        Path JSON = 写入("无后缀JSON", "{\"姓名\":\"张三\",\"年龄\":18}");
+        Path YAML = 写入("无后缀YAML", "姓名: 李四\n年龄: 20\n");
+        Path CSV = 写入("无后缀CSV", "姓名,年龄\n王五,22\n");
+        Path 文本JSON = 写入("伪装文本.txt", "[{\"a\":1}]");
+
+        assertEquals(FormatCatalog.JSON, ConversionService.识别源格式(JSON.toString()));
+        assertEquals(FormatCatalog.YAML, ConversionService.识别源格式(YAML.toString()));
+        assertEquals(FormatCatalog.CSV, ConversionService.识别源格式(CSV.toString()));
+        assertEquals(FormatCatalog.JSON, ConversionService.识别源格式(文本JSON.toString()));
+    }
+
+    @Test
+    @DisplayName("无扩展名的 JSON 应能正常转换为 YAML")
+    void 无扩展名文件应可转换() throws IOException {
+        Path 源 = 写入("无后缀数据", "{\"应用\":{\"主题\":\"深色\",\"宽度\":1200}}");
+        Path 目标 = 工作目录.resolve("无后缀结果.yaml");
+
+        String 错误 = ConversionService.转换(源.toString(), 目标.toString(), true);
+
+        assertEquals("", 错误, "按内容识别后应可转换");
+        assertTrue(Files.exists(目标));
+        assertTrue(读取(目标).contains("主题: 深色"), "实际：" + 读取(目标));
+    }
+
+    @Test
+    @DisplayName("目录扫描应递归收集已知格式文件，并排除未知后缀")
+    void 扫描目录递归收集文件() throws IOException {
+        Path 子目录 = 工作目录.resolve("子目录");
+        Files.createDirectories(子目录);
+        Path 甲 = 写入("甲.csv", "a\n1\n");
+        Path 乙 = 写入("子目录/乙.JSON", "[]");
+        Files.writeString(工作目录.resolve("说明.txt"), "忽略我", StandardCharsets.UTF_8);
+        Files.writeString(工作目录.resolve("甲.json.jone.bak"), "[]", StandardCharsets.UTF_8);
+
+        String[] 结果 = ConversionService.扫描目录(工作目录.toString());
+
+        assertEquals(2, 结果.length, "应只收集 CSV/JSON/YAML，实际：" + Arrays.toString(结果));
+        assertTrue(Arrays.asList(结果).contains(甲.toAbsolutePath().normalize().toString()));
+        assertTrue(Arrays.asList(结果).contains(乙.toAbsolutePath().normalize().toString()));
+        assertArrayEquals(new String[0], ConversionService.扫描目录(工作目录.resolve("不存在").toString()));
     }
 }

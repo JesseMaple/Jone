@@ -14,7 +14,7 @@
 
   <groupId>com.jone</groupId>
   <artifactId>jone</artifactId>
-  <version>1.1.0</version>
+  <version>1.2.0</version>
   <packaging>jar</packaging>
   <name>Jone</name>
   <description>跨格式配置文件转换工具</description>

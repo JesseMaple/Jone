@@ -8,6 +8,8 @@
 #   2. 时钟：实测时钟容器占页面宽高比例应为 33% / 30%；
 #   3. 主题：热切换主题后界面能重建且不崩溃；
 #   4. 转换：经转换页执行 CSV→JSON，并验证同名不覆盖时生成 _1 文件。
+#   5. 批量：拖入文件/目录，验证源格式自动识别、覆盖备份和撤销恢复。
+#   6. 返回：从转换页点「返回主页」后应重新回到带大时钟的主页。
 #
 # 脚本会在开始前备份 config.json，结束时原样还原，避免污染你的个人配置。
 # ============================================================================
@@ -19,13 +21,14 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 $项目根 = Split-Path -Parent $PSScriptRoot
 $配置文件 = Join-Path $项目根 'config.json'
 $备份文件 = Join-Path $项目根 'target\config.json.ui-check-bak'
+$原本存在配置 = Test-Path -LiteralPath $配置文件
 
 Push-Location $项目根
 try {
     . .\env.ps1
 
     New-Item -ItemType Directory -Path (Join-Path $项目根 'target') -Force | Out-Null
-    if (Test-Path $配置文件) { Copy-Item $配置文件 $备份文件 -Force }
+    if ($原本存在配置) { Copy-Item -LiteralPath $配置文件 -Destination $备份文件 -Force }
 
     $测试样例 = Join-Path $项目根 'test_data\学生表.csv'
     $结果列表 = @()
@@ -96,11 +99,22 @@ try {
     } {
         param($行) $行.Contains('转换成功')
     }
+
+    运行自检 '批量转换 + 自动识别 + 备份撤销' @{ JONE_UI_SMOKE = 'batch' } {
+        param($行) $行.Contains('通过')
+    }
+
+    运行自检 '转换页返回主页按钮' @{ JONE_UI_SMOKE = 'back' } {
+        param($行) $行.Contains('通过')
+    }
 } finally {
     # 还原配置并清理
     if (Test-Path $备份文件) {
         Copy-Item $备份文件 $配置文件 -Force
         Remove-Item $备份文件 -Force
+    } elseif (-not $原本存在配置 -and (Test-Path $配置文件)) {
+        # 原本没有配置时，自检生成的 config.json 必须清理，否则下次正常启动会恢复到自检停留的页面和主题
+        Remove-Item -LiteralPath $配置文件 -Force
     }
     Pop-Location
 }

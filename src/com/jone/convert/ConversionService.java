@@ -4,17 +4,20 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Stream;
 
 /**
  * 转换服务：应用唯一的格式转换入口，界面层只与它打交道。
@@ -28,9 +31,13 @@ import java.util.Set;
  * - CSV 以表头作为对象字段名，值为字符串；JSON/YAML 转 CSV 时表头取所有行键的并集；
  * - 覆盖参数为 false 且目标已存在时，自动在文件名后追加 _1、_2 递增序号。
  *
- * 《TODO:后续可增加批量目录转换接口，一次处理多个文件。》
+ * - 覆盖已有目标前自动备份为 .jone.bak，可调用 撤销覆盖() 恢复；
+ * - 支持根据扩展名/内容识别源格式，并递归扫描目录供批量转换使用。
  */
 public final class ConversionService {
+
+    /** 覆盖前自动备份的后缀：原目标文件会保存为「目标路径 + .jone.bak」。 */
+    public static final String 备份后缀 = ".jone.bak";
 
     private static final Gson 紧凑输出器 = new GsonBuilder()
             .serializeNulls()
@@ -70,6 +77,140 @@ public final class ConversionService {
      */
     public static boolean 可转换(String 源格式, String 目标格式) {
         return 校验(源格式, 目标格式).isEmpty();
+    }
+
+    /**
+     * 自动识别源文件格式：优先看扩展名；扩展名不可识别时按内容探测。
+     *
+     * 内容探测顺序：JSON 对象/数组 → YAML 缩进结构或「键: 值」行 → CSV。
+     * 这样拖入无扩展名或 .txt 的配置文件时也能工作。
+     *
+     * @return 标准格式名（CSV / JSON / YAML）；无法读取时返回空字符串
+     */
+    public static String 识别源格式(String 输入路径) {
+        String 按后缀 = FormatCatalog.根据文件名推断格式(输入路径);
+        if (!按后缀.isEmpty()) {
+            return 按后缀;
+        }
+        if (输入路径 == null || 输入路径.isBlank()) {
+            return "";
+        }
+        try {
+            Path 文件 = Path.of(输入路径);
+            if (!Files.isRegularFile(文件)) {
+                return "";
+            }
+            String 文本 = 读取文本(文件);
+            String 去空白 = 文本.stripLeading();
+            if (去空白.isEmpty()) {
+                return FormatCatalog.CSV;
+            }
+            if (去空白.startsWith("{") || 去空白.startsWith("[")) {
+                return FormatCatalog.JSON;
+            }
+            for (String 行 : 文本.split("\\R")) {
+                String 去行空白 = 行.stripLeading();
+                if (去行空白.isEmpty() || 去行空白.startsWith("#")) {
+                    continue;
+                }
+                if (去行空白.startsWith("---") || 去行空白.startsWith("- ")) {
+                    return FormatCatalog.YAML;
+                }
+                if (去行空白.indexOf(':') > 0) {
+                    return FormatCatalog.YAML;
+                }
+                break;
+            }
+            return FormatCatalog.CSV;
+        } catch (IOException | InvalidPathException 异常) {
+            return "";
+        }
+    }
+
+    /**
+     * 返回某个目标文件对应的备份路径（不检查文件是否真的存在）。
+     */
+    public static String 备份路径(String 目标路径) {
+        if (目标路径 == null || 目标路径.isBlank()) {
+            return "";
+        }
+        return 目标路径 + 备份后缀;
+    }
+
+    /**
+     * 判断目标文件当前是否存在可撤销的覆盖前备份。
+     */
+    public static boolean 存在备份(String 目标路径) {
+        String 备份 = 备份路径(目标路径);
+        if (备份.isEmpty()) {
+            return false;
+        }
+        try {
+            return Files.isRegularFile(Path.of(备份));
+        } catch (InvalidPathException 异常) {
+            return false;
+        }
+    }
+
+    /**
+     * 撤销一次覆盖：用 .jone.bak 恢复目标文件，成功后删除备份。
+     *
+     * @return 空字符串表示恢复成功；否则是中文错误信息
+     */
+    public static String 撤销覆盖(String 目标路径) {
+        if (目标路径 == null || 目标路径.isBlank()) {
+            return "目标路径为空，无法撤销覆盖。";
+        }
+        try {
+            Path 目标 = Path.of(目标路径);
+            Path 备份 = Path.of(备份路径(目标路径));
+            if (!Files.isRegularFile(备份)) {
+                return "没有可撤销的备份：" + 备份;
+            }
+            try {
+                Files.copy(备份, 目标, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException 异常) {
+                异常.printStackTrace();
+                return "撤销覆盖失败：" + 目标 + "（" + 异常.getMessage() + "）";
+            }
+            try {
+                Files.deleteIfExists(备份);
+            } catch (IOException 异常) {
+                异常.printStackTrace();
+                return "原文件已恢复，但清理备份失败：" + 备份 + "（" + 异常.getMessage() + "）";
+            }
+            return "";
+        } catch (InvalidPathException 异常) {
+            return "目标路径非法：" + 异常.getInput();
+        }
+    }
+
+    /**
+     * 递归扫描目录内带已知扩展名的文件，用于批量/目录转换队列。
+     *
+     * 只按扩展名收集（CSV / JSON / YAML / YML），不读取内容；目录不存在或读取失败时返回空数组。
+     */
+    public static String[] 扫描目录(String 目录路径) {
+        if (目录路径 == null || 目录路径.isBlank()) {
+            return new String[0];
+        }
+        try {
+            Path 根 = Path.of(目录路径);
+            if (!Files.isDirectory(根)) {
+                return new String[0];
+            }
+            try (Stream<Path> 路径流 = Files.walk(根)) {
+                return 路径流
+                        .filter(Files::isRegularFile)
+                        .filter(路径 -> !FormatCatalog.根据文件名推断格式(
+                                路径.getFileName() == null ? "" : 路径.getFileName().toString()).isEmpty())
+                        .map(路径 -> 路径.toAbsolutePath().normalize().toString())
+                        .sorted()
+                        .toArray(String[]::new);
+            }
+        } catch (IOException | InvalidPathException | UncheckedIOException 异常) {
+            return new String[0];
+        }
     }
 
     // ------------------------------------------------------------------
@@ -210,7 +351,7 @@ public final class ConversionService {
             throw new 转换异常("源路径是文件夹，请选择具体文件：" + 输入路径);
         }
 
-        String 源格式 = FormatCatalog.根据文件名推断格式(输入路径);
+        String 源格式 = 识别源格式(输入路径);
         String 目标格式 = FormatCatalog.根据文件名推断格式(输出路径);
 
         // 先拦住「输出就是源文件本身」这种自毁式操作，再谈格式合法性
@@ -242,6 +383,20 @@ public final class ConversionService {
 
         Object 数据 = 解析(源格式, 源文本);
         String 目标文本 = 序列化(目标格式, 数据);
+
+        // 覆盖已有目标前先把旧内容备份；解析/序列化都成功后才动原文件，
+        // 这样格式错误不会留下无意义的 .jone.bak。
+        if (覆盖 && Files.exists(最终输出)) {
+            if (Files.isDirectory(最终输出)) {
+                throw new 转换异常("目标路径是一个文件夹，无法覆盖：" + 最终输出);
+            }
+            try {
+                Files.copy(最终输出, Path.of(备份路径(最终输出.toString())),
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException 异常) {
+                throw new 转换异常("备份原文件失败：" + 最终输出 + "（" + 异常.getMessage() + "）", 异常);
+            }
+        }
 
         try {
             Files.writeString(最终输出, 目标文本, StandardCharsets.UTF_8);

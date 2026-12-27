@@ -6,25 +6,39 @@ import com.jone.convert.FormatCatalog;
 import com.jone.theme.ThemeEngine;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.geometry.Side;
+import javafx.event.EventHandler;
 import javafx.scene.Cursor;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
+import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
 import javafx.scene.effect.InnerShadow;
+import javafx.scene.input.Dragboard;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.TransferMode;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
+import javafx.stage.DirectoryChooser;
 import javafx.stage.FileChooser;
 import javafx.stage.Modality;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
 
 import java.io.File;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -37,7 +51,7 @@ import java.util.function.Consumer;
  * - 「取消」始终淡灰，点击清除已选文件；两按钮间距 40px；
  * - 点确认先弹无边框模态窗询问是否覆盖，选「否」时同名文件自动加序号。
  *
- * 《TODO:后续可支持批量选择多个文件并逐个转换。》
+ * 支持批量队列、文件夹拖入、源格式自动识别，以及覆盖前备份和撤销。
  */
 public final class 转换页 extends VBox {
 
@@ -47,16 +61,22 @@ public final class 转换页 extends VBox {
     private final String 强调色;
     private final String 文字色;
     private final String 卡片色;
+    private final Runnable 返回主页回调;
+    private final EventHandler<KeyEvent> 返回快捷键;
 
     private String 源格式;
     private String 目标格式;
-    private String 已选文件路径 = "";
+    private final List<String> 已选文件列表 = new ArrayList<>();
+    private final List<String> 可撤销目标 = new ArrayList<>();
 
     private Button 源格式按钮;
     private Button 目标格式按钮;
     private Button 选择文件按钮;
+    private Button 选择文件夹按钮;
     private Button 确认按钮;
     private Button 取消按钮;
+    private Button 撤销按钮;
+    private ListView<String> 队列列表;
     private Label 文件提示;
     private Label 状态提示;
 
@@ -68,12 +88,27 @@ public final class 转换页 extends VBox {
      * @param 文字色   正文文字色
      */
     public 转换页(Stage 舞台, String 配置路径, String 主题色, String 强调色, String 文字色) {
+        this(舞台, 配置路径, 主题色, 强调色, 文字色, null);
+    }
+
+    /**
+     * @param 返回主页回调 点击「返回主页」或按 Esc 时调用；null 时按钮不做任何事
+     */
+    public 转换页(Stage 舞台, String 配置路径, String 主题色, String 强调色, String 文字色,
+                  Runnable 返回主页回调) {
         this.舞台 = 舞台;
         this.配置路径 = 配置路径;
         this.主题色 = 主题色;
         this.强调色 = 强调色;
         this.文字色 = 文字色;
         this.卡片色 = ThemeEngine.混白(主题色, 0.975);
+        this.返回主页回调 = 返回主页回调;
+        this.返回快捷键 = 事件 -> {
+            if (事件.getCode() == KeyCode.ESCAPE && this.返回主页回调 != null) {
+                this.返回主页回调.run();
+                事件.consume();
+            }
+        };
 
         读取格式配置();
 
@@ -83,6 +118,15 @@ public final class 转换页 extends VBox {
 
         构建界面();
         刷新按钮状态();
+        启用拖放();
+        sceneProperty().addListener((观察者, 旧场景, 新场景) -> {
+            if (旧场景 != null) {
+                旧场景.removeEventFilter(KeyEvent.KEY_PRESSED, 返回快捷键);
+            }
+            if (新场景 != null) {
+                新场景.addEventFilter(KeyEvent.KEY_PRESSED, 返回快捷键);
+            }
+        });
     }
 
     // ------------------------------------------------------------------
@@ -90,6 +134,20 @@ public final class 转换页 extends VBox {
     // ------------------------------------------------------------------
 
     private void 构建界面() {
+        Button 返回按钮 = new Button("← 返回主页");
+        返回按钮.setId("返回主页按钮");
+        返回按钮.setCursor(Cursor.HAND);
+        返回按钮.setStyle("-fx-background-color: transparent; -fx-background-radius: 8;"
+                + "-fx-text-fill: " + 强调色 + "; -fx-font-size: 13px; -fx-padding: 4 8 4 8;");
+        返回按钮.setOnAction(事件 -> {
+            if (返回主页回调 != null) {
+                返回主页回调.run();
+            }
+        });
+        HBox 顶部行 = new HBox(返回按钮);
+        顶部行.setAlignment(Pos.CENTER_LEFT);
+        顶部行.setMaxWidth(760);
+
         Label 源标签 = 小型标签("源格式");
         Label 目标标签 = 小型标签("目标格式");
         Label 箭头 = 小型标签("→");
@@ -97,22 +155,46 @@ public final class 转换页 extends VBox {
         源格式按钮 = 创建格式按钮(() -> 弹出格式菜单(true));
         目标格式按钮 = 创建格式按钮(() -> 弹出格式菜单(false));
         选择文件按钮 = 创建选择文件按钮();
+        选择文件夹按钮 = 创建选择文件夹按钮();
 
-        HBox 控制行 = new HBox(12, 源标签, 源格式按钮, 箭头, 目标标签, 目标格式按钮, 选择文件按钮);
+        HBox 控制行 = new HBox(12, 源标签, 源格式按钮, 箭头, 目标标签, 目标格式按钮,
+                选择文件按钮, 选择文件夹按钮);
         控制行.setAlignment(Pos.CENTER);
 
-        文件提示 = new Label("尚未选择文件");
+        文件提示 = new Label("尚未选择文件（也可以把文件或文件夹拖到这里）");
+        文件提示.setWrapText(true);
+        文件提示.setMaxWidth(760);
         文件提示.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px; -fx-opacity: 0.75;");
+
+        队列列表 = new ListView<>();
+        队列列表.setId("批量队列");
+        队列列表.setPrefHeight(126);
+        队列列表.setMaxHeight(180);
+        队列列表.setMaxWidth(720);
+        队列列表.setFocusTraversable(false);
+        队列列表.setStyle("-fx-control-inner-background: " + 卡片色 + ";"
+                + "-fx-background-color: transparent;"
+                + "-fx-border-color: " + ThemeEngine.侧边栏边框色() + ";"
+                + "-fx-border-radius: 10; -fx-background-radius: 10;"
+                + "-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px;");
+        队列列表.setVisible(false);
+        队列列表.setManaged(false);
 
         确认按钮 = 创建操作按钮("确认", true);
         取消按钮 = 创建操作按钮("取消", false);
         HBox 按钮行 = new HBox(40, 确认按钮, 取消按钮);
         按钮行.setAlignment(Pos.CENTER);
 
+        撤销按钮 = 创建撤销按钮();
+        HBox 撤销行 = new HBox(撤销按钮);
+        撤销行.setAlignment(Pos.CENTER);
+
         状态提示 = new Label(" ");
+        状态提示.setWrapText(true);
+        状态提示.setMaxWidth(760);
         状态提示.setStyle("-fx-text-fill: " + 强调色 + "; -fx-font-size: 12px;");
 
-        getChildren().addAll(控制行, 文件提示, 按钮行, 状态提示);
+        getChildren().addAll(顶部行, 控制行, 文件提示, 队列列表, 按钮行, 撤销行, 状态提示);
     }
 
     private Label 小型标签(String 文本) {
@@ -157,6 +239,18 @@ public final class 转换页 extends VBox {
         return 按钮;
     }
 
+    private Button 创建选择文件夹按钮() {
+        Button 按钮 = new Button("选择文件夹");
+        按钮.setCursor(Cursor.HAND);
+        按钮.setStyle("-fx-background-color: " + ThemeEngine.选中背景色(主题色, false) + ";"
+                + "-fx-background-radius: 8;"
+                + "-fx-text-fill: " + ThemeEngine.选中文字色(主题色, false) + ";"
+                + "-fx-font-size: 13px;"
+                + "-fx-padding: 6 16 6 16;");
+        按钮.setOnAction(事件 -> 选择文件夹());
+        return 按钮;
+    }
+
     /** 操作按钮：确认 / 取消，尺寸 50×30、圆角 15px */
     private Button 创建操作按钮(String 文本, boolean 是确认) {
         Button 按钮 = new Button(文本);
@@ -170,6 +264,19 @@ public final class 转换页 extends VBox {
         } else {
             按钮.setOnAction(事件 -> 清除已选文件());
         }
+        return 按钮;
+    }
+
+    private Button 创建撤销按钮() {
+        Button 按钮 = new Button("撤销覆盖");
+        按钮.setId("撤销覆盖按钮");
+        按钮.setCursor(Cursor.HAND);
+        按钮.setStyle("-fx-background-color: transparent; -fx-background-radius: 15;"
+                + "-fx-border-color: " + 强调色 + "; -fx-border-radius: 15;"
+                + "-fx-text-fill: " + 强调色 + "; -fx-font-size: 12px; -fx-padding: 5 14 5 14;");
+        按钮.setOnAction(事件 -> 撤销覆盖并显示());
+        按钮.setVisible(false);
+        按钮.setManaged(false);
         return 按钮;
     }
 
@@ -220,7 +327,7 @@ public final class 转换页 extends VBox {
             菜单.getItems().add(项);
         }
         Button 触发按钮 = 是源格式 ? 源格式按钮 : 目标格式按钮;
-        菜单.show(触发按钮, javafx.geometry.Side.BOTTOM, 0, 4);
+        菜单.show(触发按钮, Side.BOTTOM, 0, 4);
     }
 
     private void 保存格式配置() {
@@ -286,9 +393,94 @@ public final class 转换页 extends VBox {
     // 文件选择
     // ------------------------------------------------------------------
 
+    /** 支持把文件或文件夹从资源管理器拖进转换页。 */
+    private void 启用拖放() {
+        setOnDragOver(事件 -> {
+            if (事件.getDragboard().hasFiles()) {
+                事件.acceptTransferModes(TransferMode.COPY);
+            }
+            事件.consume();
+        });
+        setOnDragDropped(事件 -> {
+            boolean 成功 = false;
+            Dragboard 拖拽板 = 事件.getDragboard();
+            if (拖拽板.hasFiles()) {
+                成功 = 接收外部文件(拖拽板.getFiles());
+            }
+            事件.setDropCompleted(成功);
+            事件.consume();
+        });
+    }
+
+    /**
+     * 处理拖入/注入的外部文件列表：文件直接入队，文件夹递归扫描受支持的格式。
+     * 返回 true 表示至少接收了一个文件。
+     */
+    public boolean 接收外部文件(List<File> 文件列表) {
+        List<String> 待加入 = new ArrayList<>();
+        if (文件列表 != null) {
+            for (File 文件 : 文件列表) {
+                if (文件 == null) {
+                    continue;
+                }
+                if (文件.isDirectory()) {
+                    待加入.addAll(Arrays.asList(ConversionService.扫描目录(文件.getAbsolutePath())));
+                } else if (文件.isFile()) {
+                    待加入.add(文件.getAbsolutePath());
+                }
+            }
+        }
+        if (待加入.isEmpty()) {
+            显示错误("没有找到可转换的 CSV / JSON / YAML 文件。");
+            return false;
+        }
+        return 应用已选文件(待加入);
+    }
+
+    private boolean 应用已选文件(List<String> 候选路径) {
+        Set<String> 去重 = new LinkedHashSet<>();
+        for (String 候选 : 候选路径) {
+            if (候选 == null || 候选.isBlank()) {
+                continue;
+            }
+            try {
+                Path 路径 = Path.of(候选).toAbsolutePath().normalize();
+                if (!Files.isRegularFile(路径)) {
+                    continue;
+                }
+                String 文件名 = 路径.getFileName() == null ? "" : 路径.getFileName().toString();
+                if (文件名.endsWith(ConversionService.备份后缀)) {
+                    continue;
+                }
+                if (ConversionService.识别源格式(路径.toString()).isEmpty()) {
+                    continue;
+                }
+                去重.add(路径.toString());
+            } catch (InvalidPathException 忽略) {
+                // 无法解析的路径直接忽略，继续接收其他文件
+            }
+        }
+        if (去重.isEmpty()) {
+            显示错误("未找到可转换的 CSV / JSON / YAML 文件。");
+            return false;
+        }
+        已选文件列表.clear();
+        已选文件列表.addAll(去重);
+        状态提示.setText(" ");
+        String 首个格式 = ConversionService.识别源格式(已选文件列表.get(0));
+        if (!首个格式.isEmpty() && !首个格式.equals(源格式)) {
+            设置格式(true, 首个格式);
+        } else {
+            刷新按钮状态();
+            刷新文件提示();
+        }
+        刷新撤销按钮();
+        return true;
+    }
+
     private void 选择文件() {
         FileChooser 选择器 = new FileChooser();
-        选择器.setTitle("选择要转换的 " + 源格式 + " 文件");
+        选择器.setTitle("选择要转换的 " + 源格式 + " 文件（可多选）");
         选择器.getExtensionFilters().add(new FileChooser.ExtensionFilter(
                 FormatCatalog.选择器描述(源格式), toPatterns(FormatCatalog.全部后缀(源格式))));
 
@@ -297,14 +489,34 @@ public final class 转换页 extends VBox {
             选择器.setInitialDirectory(起始目录.toFile());
         }
 
-        File 选中 = 选择器.showOpenDialog(舞台);
+        List<File> 选中列表 = 选择器.showOpenMultipleDialog(舞台);
+        if (选中列表 == null || 选中列表.isEmpty()) {
+            return;
+        }
+        List<String> 路径列表 = new ArrayList<>();
+        for (File 选中 : 选中列表) {
+            路径列表.add(选中.getAbsolutePath());
+        }
+        应用已选文件(路径列表);
+    }
+
+    private void 选择文件夹() {
+        DirectoryChooser 选择器 = new DirectoryChooser();
+        选择器.setTitle("选择要批量转换的文件夹（递归扫描）");
+        Path 起始目录 = Path.of(System.getProperty("user.dir"), "test_data");
+        if (Files.isDirectory(起始目录)) {
+            选择器.setInitialDirectory(起始目录.toFile());
+        }
+        File 选中 = 选择器.showDialog(舞台);
         if (选中 == null) {
             return;
         }
-        已选文件路径 = 选中.getAbsolutePath();
-        状态提示.setText(" ");
-        刷新按钮状态();
-        刷新文件提示();
+        String[] 文件们 = ConversionService.扫描目录(选中.getAbsolutePath());
+        if (文件们.length == 0) {
+            显示错误("该文件夹内没有可转换的 CSV / JSON / YAML 文件。");
+            return;
+        }
+        应用已选文件(Arrays.asList(文件们));
     }
 
     private String[] toPatterns(String[] 后缀) {
@@ -316,7 +528,7 @@ public final class 转换页 extends VBox {
     }
 
     private void 清除已选文件() {
-        已选文件路径 = "";
+        已选文件列表.clear();
         状态提示.setText(" ");
         刷新按钮状态();
         刷新文件提示();
@@ -329,20 +541,56 @@ public final class 转换页 extends VBox {
      * 因此把「将生成哪个文件」直接写出来，避免选错目标格式后以为转换没生效。
      */
     private void 刷新文件提示() {
-        if (已选文件路径.isBlank()) {
-            文件提示.setText("尚未选择文件");
+        if (已选文件列表.isEmpty()) {
+            文件提示.setText("尚未选择文件（也可以把文件或文件夹拖到这里）");
             文件提示.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px; -fx-opacity: 0.75;");
+            刷新队列列表();
             return;
         }
-        String 预计目标 = ConversionService.推测输出路径(已选文件路径, 目标格式);
-        文件提示.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px;");
-        文件提示.setText("已选择：" + 已选文件路径
-                + (预计目标.isEmpty() ? "" : "　→　将生成：" + 预计目标));
+        if (已选文件列表.size() == 1) {
+            String 路径 = 已选文件列表.get(0);
+            String 识别 = ConversionService.识别源格式(路径);
+            String 预计目标 = ConversionService.推测输出路径(路径, 目标格式);
+            文件提示.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px;");
+            文件提示.setText("已选择：" + 路径 + "（" + (识别.isEmpty() ? "未识别" : 识别) + "）"
+                    + (预计目标.isEmpty() ? "" : "　→　将生成：" + 预计目标));
+        } else {
+            文件提示.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px;");
+            文件提示.setText("已选择 " + 已选文件列表.size()
+                    + " 个文件：逐个自动识别源格式，目标格式 " + 目标格式 + "，输出到各自源文件同目录。");
+        }
+        刷新队列列表();
+    }
+
+    /** 多条文件时才显示队列；每条显示源格式识别结果与预计输出文件名。 */
+    private void 刷新队列列表() {
+        boolean 多条 = 已选文件列表.size() > 1;
+        队列列表.setVisible(多条);
+        队列列表.setManaged(多条);
+        if (!多条) {
+            队列列表.getItems().clear();
+            return;
+        }
+        List<String> 行 = new ArrayList<>();
+        for (String 路径 : 已选文件列表) {
+            String 源 = ConversionService.识别源格式(路径);
+            String 预计 = ConversionService.推测输出路径(路径, 目标格式);
+            行.add("待转换：" + 文件简称(路径) + "（" + (源.isEmpty() ? "未识别" : 源)
+                    + "） → " + (预计.isEmpty() ? "无法推断输出" : 文件简称(预计)));
+        }
+        队列列表.getItems().setAll(行);
+        队列列表.setPrefHeight(Math.min(180, Math.max(60, 行.size() * 27 + 12)));
+    }
+
+    private void 更新队列项(int 索引, String 文本) {
+        if (队列列表 != null && 索引 >= 0 && 索引 < 队列列表.getItems().size()) {
+            队列列表.getItems().set(索引, 文本);
+        }
     }
 
     private void 刷新按钮状态() {
         刷新格式按钮();
-        boolean 有文件 = !已选文件路径.isBlank();
+        boolean 有文件 = !已选文件列表.isEmpty();
         确认按钮.setDisable(!有文件);
         确认按钮.setStyle(操作按钮样式(true, 有文件));
     }
@@ -352,13 +600,32 @@ public final class 转换页 extends VBox {
     // ------------------------------------------------------------------
 
     private void 执行转换() {
-        if (已选文件路径.isBlank()) {
+        if (已选文件列表.isEmpty()) {
             return;
         }
-        String 校验 = ConversionService.校验(源格式, 目标格式);
-        if (!校验.isEmpty()) {
-            显示错误(校验);
-            return;
+        if (已选文件列表.size() == 1) {
+            String 检测 = ConversionService.识别源格式(已选文件列表.get(0));
+            if (!检测.isEmpty() && !检测.equals(源格式)) {
+                设置格式(true, 检测);
+            }
+            String 校验 = ConversionService.校验(源格式, 目标格式);
+            if (!校验.isEmpty()) {
+                显示错误(校验);
+                return;
+            }
+        } else {
+            boolean 有可转换文件 = false;
+            for (String 路径 : 已选文件列表) {
+                String 检测 = ConversionService.识别源格式(路径);
+                if (!检测.isEmpty() && !检测.equals(目标格式)) {
+                    有可转换文件 = true;
+                    break;
+                }
+            }
+            if (!有可转换文件) {
+                显示错误("队列中的文件都是「" + 目标格式 + "」格式，无法转换为相同格式。");
+                return;
+            }
         }
 
         // 先问是否覆盖原文件，用户作出选择后再执行转换
@@ -372,42 +639,194 @@ public final class 转换页 extends VBox {
      * @return 空字符串表示成功；否则是中文错误信息（成功时状态栏显示最终路径）
      */
     public String 执行并显示(boolean 覆盖) {
-        if (已选文件路径.isBlank()) {
+        if (已选文件列表.isEmpty()) {
             return "尚未选择文件。";
         }
-        String 预计输出 = ConversionService.计算实际输出路径(已选文件路径, 目标格式, 覆盖);
-        String 错误;
-        try {
-            错误 = ConversionService.转换(已选文件路径, 预计输出, 覆盖);
-        } catch (RuntimeException 异常) {
-            // 兜底：任何未预期异常都要暴露到终端，并给用户中文提示，绝不让界面静默失败
-            异常.printStackTrace();
-            错误 = "转换失败（内部异常）：" + 异常.getClass().getSimpleName()
-                    + (异常.getMessage() == null ? "" : " - " + 异常.getMessage());
+        boolean 多文件 = 已选文件列表.size() > 1;
+        int 成功数 = 0;
+        int 跳过数 = 0;
+        List<String> 失败列表 = new ArrayList<>();
+        List<String> 本次可撤销 = new ArrayList<>();
+        String 最后成功路径 = "";
+        String 单个错误 = "";
+
+        for (int 序号 = 0; 序号 < 已选文件列表.size(); 序号++) {
+            String 输入路径 = 已选文件列表.get(序号);
+            String 源 = ConversionService.识别源格式(输入路径);
+            if (源.isEmpty()) {
+                String 错误 = "无法识别源文件格式：" + 输入路径;
+                单个错误 = 错误;
+                失败列表.add(文件简称(输入路径) + "：" + 错误);
+                if (多文件) {
+                    更新队列项(序号, "✘ 失败：" + 文件简称(输入路径) + "：" + 错误);
+                }
+                continue;
+            }
+            if (源.equals(目标格式)) {
+                String 错误 = "源格式与目标格式不能相同（" + 源 + "）。";
+                if (!多文件) {
+                    显示错误(错误);
+                    return 错误;
+                }
+                跳过数++;
+                更新队列项(序号, "↷ 跳过：" + 文件简称(输入路径) + "（源格式与目标格式相同）");
+                continue;
+            }
+
+            String 预计输出 = ConversionService.计算实际输出路径(输入路径, 目标格式, 覆盖);
+            boolean 原目标存在 = false;
+            if (!预计输出.isEmpty()) {
+                try {
+                    原目标存在 = Files.exists(Path.of(预计输出));
+                } catch (InvalidPathException 忽略) {
+                    原目标存在 = false;
+                }
+            }
+            String 错误;
+            try {
+                错误 = ConversionService.转换(输入路径, 预计输出, 覆盖);
+            } catch (RuntimeException 异常) {
+                // 兜底：任何未预期异常都要暴露到终端，并给用户中文提示，绝不让界面静默失败
+                异常.printStackTrace();
+                错误 = "转换失败（内部异常）：" + 异常.getClass().getSimpleName()
+                        + (异常.getMessage() == null ? "" : " - " + 异常.getMessage());
+            }
+
+            if (错误.isEmpty()) {
+                成功数++;
+                最后成功路径 = 预计输出;
+                boolean 有备份 = 覆盖 && 原目标存在 && ConversionService.存在备份(预计输出);
+                if (有备份) {
+                    本次可撤销.add(预计输出);
+                }
+                if (多文件) {
+                    更新队列项(序号, "✔ 成功：" + 文件简称(输入路径) + " → " + 预计输出
+                            + (有备份 ? "（已备份旧文件）" : ""));
+                }
+            } else {
+                单个错误 = 错误;
+                String 短错误 = 错误.replace('\n', ' ');
+                if (短错误.length() > 100) {
+                    短错误 = 短错误.substring(0, 100) + "…";
+                }
+                失败列表.add(文件简称(输入路径) + "：" + 错误);
+                if (多文件) {
+                    更新队列项(序号, "✘ 失败：" + 文件简称(输入路径) + "：" + 短错误);
+                }
+            }
         }
 
-        if (错误.isEmpty()) {
-            状态提示.setStyle("-fx-text-fill: " + 强调色 + "; -fx-font-size: 12px;");
-            状态提示.setText("转换成功：" + 预计输出);
-        } else {
-            显示错误(错误);
+        if (!本次可撤销.isEmpty()) {
+            可撤销目标.clear();
+            可撤销目标.addAll(本次可撤销);
         }
-        return 错误;
+        刷新撤销按钮();
+
+        if (!多文件) {
+            if (成功数 == 1) {
+                状态提示.setStyle("-fx-text-fill: " + 强调色 + "; -fx-font-size: 12px;");
+                String 文本 = "转换成功：" + 最后成功路径;
+                if (!本次可撤销.isEmpty()) {
+                    文本 += "（旧文件已备份为 " + ConversionService.备份路径(最后成功路径) + "，可撤销）";
+                }
+                状态提示.setText(文本);
+                return "";
+            }
+            String 错误 = 单个错误.isEmpty() ? "转换未成功。" : 单个错误;
+            显示错误(错误);
+            return 错误;
+        }
+
+        String 摘要 = "批量转换完成：成功 " + 成功数 + "，跳过 " + 跳过数 + "，失败 " + 失败列表.size();
+        if (!本次可撤销.isEmpty()) {
+            摘要 += "；已备份 " + 本次可撤销.size() + " 个旧文件，可撤销";
+        }
+        if (失败列表.isEmpty()) {
+            状态提示.setStyle("-fx-text-fill: " + 强调色 + "; -fx-font-size: 12px;");
+            状态提示.setText(摘要 + "。");
+            return "";
+        }
+        String 详情 = 摘要 + "。\n" + String.join("\n", 失败列表);
+        显示错误(详情);
+        return 摘要 + "。";
+    }
+
+    /**
+     * 撤销最近一次覆盖成功时保存的旧文件：恢复 .jone.bak 并删除备份。
+     *
+     * @return 空字符串表示全部恢复；否则是中文错误信息
+     */
+    public String 撤销覆盖并显示() {
+        if (可撤销目标.isEmpty()) {
+            String 错误 = "没有可撤销的覆盖。";
+            显示错误(错误);
+            return 错误;
+        }
+        int 成功数 = 0;
+        List<String> 失败信息 = new ArrayList<>();
+        List<String> 剩余 = new ArrayList<>();
+        for (String 目标 : new ArrayList<>(可撤销目标)) {
+            String 错误 = ConversionService.撤销覆盖(目标);
+            if (错误.isEmpty()) {
+                成功数++;
+            } else {
+                失败信息.add(错误);
+                剩余.add(目标);
+            }
+        }
+        可撤销目标.clear();
+        可撤销目标.addAll(剩余);
+        刷新撤销按钮();
+        if (失败信息.isEmpty()) {
+            状态提示.setStyle("-fx-text-fill: " + 强调色 + "; -fx-font-size: 12px;");
+            状态提示.setText("已撤销覆盖：恢复了 " + 成功数 + " 个文件。");
+            return "";
+        }
+        String 信息 = "撤销完成：成功 " + 成功数 + "，失败 " + 失败信息.size() + "。\n"
+                + String.join("\n", 失败信息);
+        显示错误(信息);
+        return 信息;
+    }
+
+    private void 刷新撤销按钮() {
+        boolean 有撤销 = !可撤销目标.isEmpty();
+        撤销按钮.setVisible(有撤销);
+        撤销按钮.setManaged(有撤销);
+        撤销按钮.setDisable(!有撤销);
     }
 
     /**
      * 直接注入一个已选文件（供自动化自检使用，绕开系统文件选择框）。
      */
     public void 注入已选文件(String 路径) {
-        已选文件路径 = 路径 == null ? "" : 路径;
-        状态提示.setText(" ");
-        刷新按钮状态();
-        刷新文件提示();
+        注入已选文件列表(路径 == null || 路径.isBlank() ? new String[0] : new String[]{路径});
+    }
+
+    /** 直接注入一个文件列表（供自动化自检使用）。 */
+    public void 注入已选文件列表(String[] 路径们) {
+        已选文件列表.clear();
+        if (路径们 == null || 路径们.length == 0) {
+            状态提示.setText(" ");
+            刷新按钮状态();
+            刷新文件提示();
+            return;
+        }
+        应用已选文件(Arrays.asList(路径们));
     }
 
     /** 当前已选文件路径（未选择时为空串） */
     public String 当前已选文件() {
-        return 已选文件路径;
+        return 已选文件列表.isEmpty() ? "" : 已选文件列表.get(0);
+    }
+
+    /** 当前已选文件列表（供自动化自检读取） */
+    public String[] 当前已选文件列表() {
+        return 已选文件列表.toArray(String[]::new);
+    }
+
+    /** 当前可撤销的覆盖目标数量（供自动化自检读取） */
+    public int 当前可撤销数量() {
+        return 可撤销目标.size();
     }
 
     /** 触发「确认」按钮（供自动化自检走真实点击链路） */
@@ -423,6 +842,19 @@ public final class 转换页 extends VBox {
     private void 显示错误(String 信息) {
         状态提示.setStyle("-fx-text-fill: " + ThemeEngine.错误色() + "; -fx-font-size: 12px;");
         状态提示.setText(信息);
+    }
+
+    /** 只取路径最后一级名字用于队列显示，避免一行被长路径撑爆。 */
+    private String 文件简称(String 路径文本) {
+        if (路径文本 == null || 路径文本.isBlank()) {
+            return "";
+        }
+        try {
+            Path 路径 = Path.of(路径文本);
+            return 路径.getFileName() == null ? 路径文本 : 路径.getFileName().toString();
+        } catch (InvalidPathException 忽略) {
+            return 路径文本;
+        }
     }
 
     /**
@@ -442,20 +874,43 @@ public final class 转换页 extends VBox {
         弹窗.initModality(Modality.APPLICATION_MODAL);
         弹窗.initStyle(StageStyle.TRANSPARENT);
 
-        // 明确告诉用户「原文件」指的是哪个目标文件，避免歧义
-        String 目标路径 = ConversionService.计算实际输出路径(已选文件路径, 目标格式, false);
+        if (已选文件列表.isEmpty()) {
+            return;
+        }
+        boolean 多文件 = 已选文件列表.size() > 1;
+        String 标题文本 = "是否覆盖原文件";
+        String 路径文本;
+        if (多文件) {
+            int 冲突数 = 0;
+            for (String 路径 : 已选文件列表) {
+                String 源 = ConversionService.识别源格式(路径);
+                if (源.equals(目标格式)) {
+                    continue;
+                }
+                String 候选 = ConversionService.推测输出路径(路径, 目标格式);
+                if (!候选.isEmpty() && Files.exists(Path.of(候选))) {
+                    冲突数++;
+                }
+            }
+            标题文本 = "批量转换：是否覆盖已有文件";
+            路径文本 = "共 " + 已选文件列表.size() + " 个文件；其中 " + 冲突数 + " 个目标文件已存在。";
+        } else {
+            // 显示期望目标本身；「否」时产生的 _1 序号是另一种结果，不应提前写成目标路径。
+            路径文本 = ConversionService.推测输出路径(已选文件列表.get(0), 目标格式);
+        }
 
-        Label 标题 = new Label("是否覆盖原文件");
+        Label 标题 = new Label(标题文本);
         标题.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 14px; -fx-font-weight: bold;");
 
-        Label 路径提示 = new Label(目标路径);
+        Label 路径提示 = new Label(路径文本);
         路径提示.setWrapText(true);
-        路径提示.setMaxWidth(360);
+        路径提示.setMaxWidth(380);
         路径提示.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 11px; -fx-opacity: 0.75;");
 
-        Label 说明 = new Label("选「否」会在同名文件后自动加序号，不会删除已有文件。");
+        Label 说明 = new Label("选「是」：覆盖已有目标前会先把旧文件备份为 .jone.bak，可点「撤销覆盖」恢复。\n"
+                + "选「否」：已有目标自动加序号，不删除原文件。");
         说明.setWrapText(true);
-        说明.setMaxWidth(360);
+        说明.setMaxWidth(380);
         说明.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 11px; -fx-opacity: 0.75;");
 
         Button 是按钮 = new Button("是");
