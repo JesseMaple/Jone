@@ -15,6 +15,9 @@ import javafx.scene.control.ContextMenu;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuItem;
+import javafx.scene.control.TextArea;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.effect.InnerShadow;
 import javafx.scene.input.Dragboard;
 import javafx.scene.input.KeyCode;
@@ -77,6 +80,14 @@ public final class 转换页 extends VBox {
     private Button 取消按钮;
     private Button 撤销按钮;
     private ListView<String> 队列列表;
+    private VBox 预览面板;
+    private Label 预览摘要;
+    private TextArea 预览文本;
+    private ToggleButton 表格模式按钮;
+    private ToggleButton 树形模式按钮;
+    private String 预览错误 = "";
+    private String 表格预览文本 = "";
+    private String 树形预览文本 = "";
     private Label 文件提示;
     private Label 状态提示;
 
@@ -113,7 +124,7 @@ public final class 转换页 extends VBox {
         读取格式配置();
 
         setAlignment(Pos.CENTER);
-        setSpacing(20);
+        setSpacing(12);
         setStyle("-fx-background-color: transparent;");
 
         构建界面();
@@ -168,8 +179,8 @@ public final class 转换页 extends VBox {
 
         队列列表 = new ListView<>();
         队列列表.setId("批量队列");
-        队列列表.setPrefHeight(126);
-        队列列表.setMaxHeight(180);
+        队列列表.setPrefHeight(96);
+        队列列表.setMaxHeight(120);
         队列列表.setMaxWidth(720);
         队列列表.setFocusTraversable(false);
         队列列表.setStyle("-fx-control-inner-background: " + 卡片色 + ";"
@@ -179,6 +190,8 @@ public final class 转换页 extends VBox {
                 + "-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px;");
         队列列表.setVisible(false);
         队列列表.setManaged(false);
+
+        预览面板 = 构建预览面板();
 
         确认按钮 = 创建操作按钮("确认", true);
         取消按钮 = 创建操作按钮("取消", false);
@@ -194,7 +207,72 @@ public final class 转换页 extends VBox {
         状态提示.setMaxWidth(760);
         状态提示.setStyle("-fx-text-fill: " + 强调色 + "; -fx-font-size: 12px;");
 
-        getChildren().addAll(顶部行, 控制行, 文件提示, 队列列表, 按钮行, 撤销行, 状态提示);
+        getChildren().addAll(顶部行, 控制行, 文件提示, 队列列表, 预览面板, 按钮行, 撤销行, 状态提示);
+    }
+
+    /** 构建只看不写的结构化预览面板：摘要 + 表格/树形切换 + 等宽文本框。 */
+    private VBox 构建预览面板() {
+        Label 标题 = new Label("转换前预览（只读，尚未写入）");
+        标题.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px; -fx-font-weight: bold;");
+
+        ToggleGroup 组 = new ToggleGroup();
+        表格模式按钮 = 创建预览切换按钮("表格", 组, true);
+        树形模式按钮 = 创建预览切换按钮("树形", 组, false);
+        表格模式按钮.setId("预览-表格");
+        树形模式按钮.setId("预览-树形");
+        表格模式按钮.setOnAction(事件 -> 切换预览模式(true));
+        树形模式按钮.setOnAction(事件 -> 切换预览模式(false));
+
+        HBox 切换行 = new HBox(8, 标题, 表格模式按钮, 树形模式按钮);
+        切换行.setAlignment(Pos.CENTER_LEFT);
+        切换行.setMaxWidth(720);
+
+        预览摘要 = new Label(" ");
+        预览摘要.setWrapText(true);
+        预览摘要.setMaxWidth(720);
+        预览摘要.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px;");
+
+        预览文本 = new TextArea();
+        预览文本.setId("预览文本");
+        预览文本.setEditable(false);
+        预览文本.setWrapText(false);
+        预览文本.setPrefHeight(150);
+        预览文本.setMaxWidth(720);
+        预览文本.setStyle("-fx-control-inner-background: " + 卡片色 + ";"
+                + "-fx-background-color: " + 卡片色 + ";"
+                + "-fx-text-fill: " + 文字色 + ";"
+                + "-fx-border-color: " + ThemeEngine.侧边栏边框色() + ";"
+                + "-fx-border-radius: 8; -fx-background-radius: 8;"
+                + "-fx-font-family: 'Consolas', 'Cascadia Mono', 'Microsoft YaHei UI';"
+                + "-fx-font-size: 12px;");
+
+        VBox 面板 = new VBox(6, 切换行, 预览摘要, 预览文本);
+        面板.setAlignment(Pos.CENTER);
+        面板.setFillWidth(false);
+        面板.setVisible(false);
+        面板.setManaged(false);
+        return 面板;
+    }
+
+    private ToggleButton 创建预览切换按钮(String 文本, ToggleGroup 组, boolean 默认选中) {
+        ToggleButton 按钮 = new ToggleButton(文本);
+        按钮.setToggleGroup(组);
+        按钮.setSelected(默认选中);
+        按钮.setCursor(Cursor.HAND);
+        按钮.setStyle(预览切换样式(默认选中));
+        return 按钮;
+    }
+
+    private String 预览切换样式(boolean 选中) {
+        String 字色 = 选中
+                ? (ThemeEngine.是亮色(强调色) ? "#1F2430" : "#FFFFFF")
+                : 文字色;
+        return "-fx-background-color: " + (选中 ? 强调色 : "transparent") + ";"
+                + "-fx-background-radius: 8;"
+                + "-fx-border-color: " + ThemeEngine.侧边栏边框色() + ";"
+                + "-fx-border-radius: 8;"
+                + "-fx-text-fill: " + 字色 + ";"
+                + "-fx-font-size: 12px; -fx-padding: 4 10 4 10;";
     }
 
     private Label 小型标签(String 文本) {
@@ -545,6 +623,7 @@ public final class 转换页 extends VBox {
             文件提示.setText("尚未选择文件（也可以把文件或文件夹拖到这里）");
             文件提示.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px; -fx-opacity: 0.75;");
             刷新队列列表();
+            刷新预览();
             return;
         }
         if (已选文件列表.size() == 1) {
@@ -560,6 +639,7 @@ public final class 转换页 extends VBox {
                     + " 个文件：逐个自动识别源格式，目标格式 " + 目标格式 + "，输出到各自源文件同目录。");
         }
         刷新队列列表();
+        刷新预览();
     }
 
     /** 多条文件时才显示队列；每条显示源格式识别结果与预计输出文件名。 */
@@ -579,7 +659,58 @@ public final class 转换页 extends VBox {
                     + "） → " + (预计.isEmpty() ? "无法推断输出" : 文件简称(预计)));
         }
         队列列表.getItems().setAll(行);
-        队列列表.setPrefHeight(Math.min(180, Math.max(60, 行.size() * 27 + 12)));
+        队列列表.setPrefHeight(Math.min(120, Math.max(54, 行.size() * 25 + 8)));
+    }
+
+    /**
+     * 刷新转换前预览：只解析第一个文件，不写入任何输出。
+     * 多条文件时仍展示第 1 个文件的预览，其余文件的解析错误会在转换时进入队列结果。
+     */
+    private void 刷新预览() {
+        if (已选文件列表.isEmpty()) {
+            预览错误 = "";
+            表格预览文本 = "";
+            树形预览文本 = "";
+            预览面板.setVisible(false);
+            预览面板.setManaged(false);
+            return;
+        }
+        String[] 结果 = ConversionService.生成预览(已选文件列表.get(0));
+        预览错误 = 结果.length > 0 && 结果[0] != null ? 结果[0] : "";
+        boolean 多文件 = 已选文件列表.size() > 1;
+        预览面板.setVisible(true);
+        预览面板.setManaged(true);
+        if (!预览错误.isEmpty()) {
+            预览摘要.setText((多文件 ? "默认预览第 1 个文件：" : "") + "解析错误");
+            预览摘要.setStyle("-fx-text-fill: " + ThemeEngine.错误色() + "; -fx-font-size: 12px;");
+            预览文本.setText(预览错误);
+            表格预览文本 = "";
+            树形预览文本 = "";
+            表格模式按钮.setDisable(true);
+            树形模式按钮.setDisable(true);
+            return;
+        }
+        预览摘要.setStyle("-fx-text-fill: " + 文字色 + "; -fx-font-size: 12px;");
+        预览摘要.setText((多文件 ? "默认预览第 1 个文件 · " : "") + 结果[1]);
+        表格预览文本 = 结果[2] == null ? "" : 结果[2];
+        树形预览文本 = 结果[3] == null ? "" : 结果[3];
+        表格模式按钮.setDisable(false);
+        树形模式按钮.setDisable(false);
+        切换预览模式(true);
+    }
+
+    private void 切换预览模式(boolean 显示表格) {
+        if (表格模式按钮 == null || 树形模式按钮 == null || 预览文本 == null) {
+            return;
+        }
+        表格模式按钮.setSelected(显示表格);
+        树形模式按钮.setSelected(!显示表格);
+        表格模式按钮.setStyle(预览切换样式(显示表格));
+        树形模式按钮.setStyle(预览切换样式(!显示表格));
+        if (!预览错误.isEmpty()) {
+            return;
+        }
+        预览文本.setText(显示表格 ? 表格预览文本 : 树形预览文本);
     }
 
     private void 更新队列项(int 索引, String 文本) {
@@ -611,6 +742,11 @@ public final class 转换页 extends VBox {
             String 校验 = ConversionService.校验(源格式, 目标格式);
             if (!校验.isEmpty()) {
                 显示错误(校验);
+                return;
+            }
+            刷新预览();
+            if (!预览错误.isEmpty()) {
+                显示错误(预览错误);
                 return;
             }
         } else {
@@ -827,6 +963,31 @@ public final class 转换页 extends VBox {
     /** 当前可撤销的覆盖目标数量（供自动化自检读取） */
     public int 当前可撤销数量() {
         return 可撤销目标.size();
+    }
+
+    /** 当前预览错误（供自动化自检读取；空串表示无错误） */
+    public String 当前预览错误() {
+        return 预览错误;
+    }
+
+    /** 当前预览摘要（行列数、节点数等） */
+    public String 当前预览摘要() {
+        return 预览摘要 == null ? "" : 预览摘要.getText();
+    }
+
+    /** 当前预览文本框内容 */
+    public String 当前预览文本() {
+        return 预览文本 == null ? "" : 预览文本.getText();
+    }
+
+    /** 切换预览为表格视图（供自动化自检使用） */
+    public void 切换预览为表格() {
+        切换预览模式(true);
+    }
+
+    /** 切换预览为树形视图（供自动化自检使用） */
+    public void 切换预览为树形() {
+        切换预览模式(false);
     }
 
     /** 触发「确认」按钮（供自动化自检走真实点击链路） */

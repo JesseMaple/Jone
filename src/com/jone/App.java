@@ -160,6 +160,11 @@ public class App extends Application {
             return;
         }
 
+        if ("preview".equals(模式)) {
+            运行预览自检(窗口);
+            return;
+        }
+
         Node 感应区 = 场景.lookup("#侧边栏感应区");
         if (感应区 == null) {
             System.out.println("【自检】未找到侧边栏感应区：失败");
@@ -362,6 +367,79 @@ public class App extends Application {
                 Platform.exit();
             });
             检查.play();
+        });
+        准备.play();
+    }
+
+    /**
+     * 预览自检：验证新格式可选、表格/树形可切换、行列数正确，
+     * 以及坏 JSON 的解析错误会显示并阻止确认写入。
+     */
+    private void 运行预览自检(主窗口 窗口) {
+        窗口.打开页面("converter");
+        PauseTransition 准备 = new PauseTransition(Duration.millis(600));
+        准备.setOnFinished(事件 -> {
+            转换页 页 = 窗口.取当前转换页();
+            if (页 == null) {
+                System.out.println("【自检】预览表格/树形/解析错误：失败");
+                Platform.exit();
+                return;
+            }
+            Path 临时目录 = null;
+            String 详情 = "";
+            boolean 通过 = false;
+            try {
+                临时目录 = Path.of("target", "ui-preview-smoke-" + System.nanoTime())
+                        .toAbsolutePath().normalize();
+                Files.createDirectories(临时目录);
+                Path 有效 = 临时目录.resolve("学生.csv");
+                Path 坏文件 = 临时目录.resolve("坏.json");
+                Files.writeString(有效, "姓名,年龄\n张三,18\n李四,20\n", StandardCharsets.UTF_8);
+                Files.writeString(坏文件, "{\"姓名\": [1, 2, }", StandardCharsets.UTF_8);
+
+                页.设置格式(true, "CSV");
+                页.设置格式(false, "TOML");
+                boolean 新格式可选 = "TOML".equals(页.当前目标格式())
+                        && "TOML".equals(ConfigStore.读取(ConfigStore.默认配置路径(),
+                        "converter.targetFormat", "?"));
+                页.设置格式(false, "JSON");
+
+                页.注入已选文件(有效.toString());
+                String 摘要 = 页.当前预览摘要();
+                boolean 表格通过 = 摘要.contains("表格 2 行 × 2 列")
+                        && 页.当前预览文本().contains("姓名")
+                        && 页.当前预览文本().contains("张三");
+                页.切换预览为树形();
+                boolean 树通过 = 页.当前预览文本().contains("对象")
+                        && 页.当前预览文本().contains("姓名");
+                页.切换预览为表格();
+                boolean 表格返回 = 页.当前预览文本().contains("姓名");
+
+                页.注入已选文件(坏文件.toString());
+                boolean 错误预览 = !页.当前预览错误().isEmpty()
+                        && 页.当前预览错误().contains("JSON 格式非法")
+                        && 页.当前预览文本().contains("JSON 格式非法");
+                页.触发确认按钮();
+                boolean 拦截写入 = 页.当前状态文本().contains("JSON 格式非法");
+                try (Stream<Path> 文件流 = Files.list(临时目录)) {
+                    拦截写入 = 拦截写入 && 文件流.count() == 2;
+                }
+
+                通过 = 新格式可选 && 表格通过 && 树通过 && 表格返回 && 错误预览 && 拦截写入;
+                详情 = "（TOML可选=" + (新格式可选 ? "是" : "否")
+                        + "；表格=" + (表格通过 ? "通过" : "失败")
+                        + "；树形=" + (树通过 ? "通过" : "失败")
+                        + "；解析错误=" + (错误预览 ? "显示" : "未显示")
+                        + "；确认被拦截=" + (拦截写入 ? "是" : "否") + "）";
+            } catch (RuntimeException | IOException 异常) {
+                异常.printStackTrace();
+                详情 = "（异常：" + 异常.getClass().getSimpleName() + "）";
+            } finally {
+                删除目录(临时目录);
+            }
+            System.out.println("【自检】预览表格/树形/解析错误："
+                    + (通过 ? "通过" : "失败") + 详情);
+            Platform.exit();
         });
         准备.play();
     }

@@ -154,7 +154,7 @@ class ConversionServiceTest {
         assertFalse(ConversionService.可转换("JSON", "JSON"));
         assertEquals("", ConversionService.校验("CSV", "JSON"));
         assertTrue(ConversionService.可转换("YAML", "CSV"));
-        assertFalse(ConversionService.可转换("CSV", "XML"), "不支持的格式应判为不可转换");
+        assertFalse(ConversionService.可转换("CSV", "HOCON"), "不支持的格式应判为不可转换");
     }
 
     // ------------------------------------------------------------------

@@ -105,6 +105,9 @@ public final class ConversionService {
             if (去空白.isEmpty()) {
                 return FormatCatalog.CSV;
             }
+            if (去空白.startsWith("<")) {
+                return FormatCatalog.XML;
+            }
             if (去空白.startsWith("{") || 去空白.startsWith("[")) {
                 return FormatCatalog.JSON;
             }
@@ -277,6 +280,282 @@ public final class ConversionService {
      */
     public static String 计算实际输出路径(String 输入路径, String 目标格式, boolean 覆盖) {
         return 解决命名冲突(推测输出路径(输入路径, 目标格式), 覆盖);
+    }
+
+    // ------------------------------------------------------------------
+    // 转换前预览
+    // ------------------------------------------------------------------
+
+    /**
+     * 解析源文件并生成只读预览，不写任何输出文件。
+     *
+     * @return 长度为 4 的原生字符串数组：
+     *         [0] 错误信息（空串表示解析成功）
+     *         [1] 摘要（含“表格 X 行 × Y 列”和树形节点数/深度）
+     *         [2] 表格预览文本
+     *         [3] 树形预览文本
+     */
+    public static String[] 生成预览(String 输入路径) {
+        if (输入路径 == null || 输入路径.isBlank()) {
+            return new String[]{"请选择要预览的文件。", "", "", ""};
+        }
+        Path 文件;
+        try {
+            文件 = Path.of(输入路径);
+        } catch (InvalidPathException 异常) {
+            return new String[]{"文件路径非法：" + 异常.getInput(), "", "", ""};
+        }
+        if (!Files.exists(文件)) {
+            return new String[]{"源文件不存在：" + 输入路径, "", "", ""};
+        }
+        if (Files.isDirectory(文件)) {
+            return new String[]{"源路径是文件夹，请选择具体文件：" + 输入路径, "", "", ""};
+        }
+        String 格式 = 识别源格式(输入路径);
+        if (格式.isEmpty()) {
+            return new String[]{"无法识别源文件格式：" + 输入路径, "", "", ""};
+        }
+        String 文本;
+        try {
+            文本 = 读取文本(文件);
+        } catch (IOException 异常) {
+            return new String[]{描述读取失败(异常, 输入路径), "", "", ""};
+        }
+        try {
+            Object 数据 = 解析(格式, 文本);
+            return 渲染预览(数据);
+        } catch (转换异常 异常) {
+            return new String[]{异常.getMessage(), "", "", ""};
+        } catch (RuntimeException 异常) {
+            异常.printStackTrace();
+            return new String[]{"预览失败（内部异常）：" + 异常.getClass().getSimpleName()
+                    + (异常.getMessage() == null ? "" : " - " + 异常.getMessage()), "", "", ""};
+        }
+    }
+
+    private static String[] 渲染预览(Object 数据) {
+        List<String> 列 = new ArrayList<>();
+        List<List<String>> 行 = new ArrayList<>();
+
+        if (数据 instanceof Map<?, ?> 映射) {
+            列.add("键");
+            列.add("值");
+            for (Map.Entry<?, ?> 条目 : 映射.entrySet()) {
+                行.add(List.of(String.valueOf(条目.getKey()), 预览单元格(条目.getValue())));
+            }
+        } else if (数据 instanceof List<?> 列表) {
+            boolean 全为对象 = !列表.isEmpty();
+            for (Object 项 : 列表) {
+                if (!(项 instanceof Map<?, ?>)) {
+                    全为对象 = false;
+                    break;
+                }
+            }
+            if (全为对象) {
+                LinkedHashSet<String> 列集合 = new LinkedHashSet<>();
+                for (Object 项 : 列表) {
+                    for (Object 键 : ((Map<?, ?>) 项).keySet()) {
+                        列集合.add(String.valueOf(键));
+                    }
+                }
+                列.addAll(列集合);
+                for (Object 项 : 列表) {
+                    Map<?, ?> 行对象 = (Map<?, ?>) 项;
+                    List<String> 显示行 = new ArrayList<>();
+                    for (String 列名 : 列) {
+                        显示行.add(预览单元格(行对象.get(列名)));
+                    }
+                    行.add(显示行);
+                }
+            } else {
+                列.add("值");
+                for (Object 项 : 列表) {
+                    行.add(List.of(预览单元格(项)));
+                }
+            }
+        } else {
+            列.add("值");
+            行.add(List.of(预览单元格(数据)));
+        }
+
+        int 节点数 = 预览节点数(数据);
+        int 最大深度 = 预览最大深度(数据);
+        String 摘要 = "表格 " + 行.size() + " 行 × " + 列.size() + " 列 ｜ 树形 "
+                + 节点数 + " 个节点，最大深度 " + 最大深度 + " 层";
+        return new String[]{"", 摘要, 生成表格预览(列, 行), 生成树形预览(数据)};
+    }
+
+    private static String 预览单元格(Object 值) {
+        return 转单元格文本(值).replace("\r", "\\r").replace("\n", "\\n");
+    }
+
+    private static String 生成表格预览(List<String> 列, List<List<String>> 行) {
+        if (列.isEmpty()) {
+            return "（没有可显示的列）";
+        }
+        final int 最大显示列 = 16;
+        final int 最大显示行 = 60;
+        int 显示列数 = Math.min(列.size(), 最大显示列);
+        String[] 表头 = new String[显示列数];
+        int[] 宽度 = new int[显示列数];
+        for (int 列号 = 0; 列号 < 显示列数; 列号++) {
+            表头[列号] = 截短(列.get(列号), 28);
+            宽度[列号] = 显示宽度(表头[列号]);
+        }
+        List<String[]> 显示行 = new ArrayList<>();
+        int 实际显示行数 = Math.min(行.size(), 最大显示行);
+        for (int 行号 = 0; 行号 < 实际显示行数; 行号++) {
+            String[] 当前行 = new String[显示列数];
+            for (int 列号 = 0; 列号 < 显示列数; 列号++) {
+                String 原值 = 列号 < 行.get(行号).size() ? 行.get(行号).get(列号) : "";
+                当前行[列号] = 截短(原值, 32);
+                宽度[列号] = Math.max(宽度[列号], 显示宽度(当前行[列号]));
+            }
+            显示行.add(当前行);
+        }
+        StringBuilder 输出 = new StringBuilder();
+        输出.append(拼接表格行(表头, 宽度)).append('\n');
+        for (int 列号 = 0; 列号 < 显示列数; 列号++) {
+            if (列号 > 0) {
+                输出.append("-+-");
+            }
+            输出.append("-".repeat(Math.max(1, 宽度[列号])));
+        }
+        输出.append('\n');
+        for (String[] 行文本 : 显示行) {
+            输出.append(拼接表格行(行文本, 宽度)).append('\n');
+        }
+        if (行.size() > 实际显示行数) {
+            输出.append("… 仅显示前 ").append(实际显示行数).append(" 行（共 ").append(行.size()).append(" 行）\n");
+        }
+        if (列.size() > 显示列数) {
+            输出.append("… 仅显示前 ").append(显示列数).append(" 列（共 ").append(列.size()).append(" 列）\n");
+        }
+        return 输出.toString().stripTrailing();
+    }
+
+    private static String 拼接表格行(String[] 单元格, int[] 宽度) {
+        StringBuilder 行 = new StringBuilder();
+        for (int 列号 = 0; 列号 < 单元格.length; 列号++) {
+            if (列号 > 0) {
+                行.append(" | ");
+            }
+            行.append(单元格[列号]);
+            行.append(" ".repeat(Math.max(0, 宽度[列号] - 显示宽度(单元格[列号]))));
+        }
+        return 行.toString();
+    }
+
+    private static int 显示宽度(String 文本) {
+        int 宽 = 0;
+        for (int i = 0; i < 文本.length(); ) {
+            int 码点 = 文本.codePointAt(i);
+            宽 += (码点 > 0x2E80) ? 2 : 1;
+            i += Character.charCount(码点);
+        }
+        return 宽;
+    }
+
+    private static String 截短(String 文本, int 上限) {
+        if (文本 == null) {
+            return "";
+        }
+        if (文本.length() <= 上限) {
+            return 文本;
+        }
+        return 文本.substring(0, Math.max(0, 上限 - 1)) + "…";
+    }
+
+    private static String 生成树形预览(Object 数据) {
+        StringBuilder 输出 = new StringBuilder();
+        int[] 行数 = {0};
+        boolean[] 截断 = {false};
+        渲染树(输出, 数据, "", 0, 行数, 截断);
+        if (截断[0]) {
+            输出.append("… 树形预览已截断（仅显示前 200 行或 6 层）\n");
+        }
+        return 输出.toString().stripTrailing();
+    }
+
+    private static void 渲染树(StringBuilder 输出, Object 值, String 名称, int 深度,
+                              int[] 行数, boolean[] 截断) {
+        if (行数[0] >= 200) {
+            截断[0] = true;
+            return;
+        }
+        String 缩进 = "  ".repeat(深度);
+        String 前缀 = 名称.isEmpty() ? "" : 名称 + "：";
+        if (值 instanceof Map<?, ?> 映射) {
+            输出.append(缩进).append("- ").append(前缀).append("对象（").append(映射.size()).append(" 个字段）\n");
+            行数[0]++;
+            if (深度 >= 6 && !映射.isEmpty()) {
+                输出.append(缩进).append("  - … 更深层省略\n");
+                截断[0] = true;
+                return;
+            }
+            for (Map.Entry<?, ?> 条目 : 映射.entrySet()) {
+                渲染树(输出, 条目.getValue(), String.valueOf(条目.getKey()), 深度 + 1, 行数, 截断);
+                if (截断[0]) {
+                    return;
+                }
+            }
+            return;
+        }
+        if (值 instanceof List<?> 列表) {
+            输出.append(缩进).append("- ").append(前缀).append("数组（").append(列表.size()).append(" 项）\n");
+            行数[0]++;
+            if (深度 >= 6 && !列表.isEmpty()) {
+                输出.append(缩进).append("  - … 更深层省略\n");
+                截断[0] = true;
+                return;
+            }
+            for (int 序号 = 0; 序号 < 列表.size(); 序号++) {
+                渲染树(输出, 列表.get(序号), "[" + 序号 + "]", 深度 + 1, 行数, 截断);
+                if (截断[0]) {
+                    return;
+                }
+            }
+            return;
+        }
+        输出.append(缩进).append("- ").append(前缀)
+                .append(截短(预览单元格(值), 68)).append('\n');
+        行数[0]++;
+    }
+
+    private static int 预览节点数(Object 值) {
+        if (值 instanceof Map<?, ?> 映射) {
+            int 数量 = 1;
+            for (Object 子 : 映射.values()) {
+                数量 += 预览节点数(子);
+            }
+            return 数量;
+        }
+        if (值 instanceof List<?> 列表) {
+            int 数量 = 1;
+            for (Object 子 : 列表) {
+                数量 += 预览节点数(子);
+            }
+            return 数量;
+        }
+        return 1;
+    }
+
+    private static int 预览最大深度(Object 值) {
+        if (值 instanceof Map<?, ?> 映射) {
+            int 最大子 = 0;
+            for (Object 子 : 映射.values()) {
+                最大子 = Math.max(最大子, 预览最大深度(子));
+            }
+            return 1 + 最大子;
+        }
+        if (值 instanceof List<?> 列表) {
+            int 最大子 = 0;
+            for (Object 子 : 列表) {
+                最大子 = Math.max(最大子, 预览最大深度(子));
+            }
+            return 1 + 最大子;
+        }
+        return 0;
     }
 
     // ------------------------------------------------------------------
@@ -471,6 +750,10 @@ public final class ConversionService {
             case FormatCatalog.CSV -> 解析CSV(文本);
             case FormatCatalog.JSON -> JsonCodec.解析(文本);
             case FormatCatalog.YAML -> YamlCodec.解析(文本);
+            case FormatCatalog.TOML -> TomlCodec.解析(文本);
+            case FormatCatalog.XML -> XmlCodec.解析(文本);
+            case FormatCatalog.PROPERTIES -> PropertiesCodec.解析(文本);
+            case FormatCatalog.INI -> IniCodec.解析(文本);
             default -> throw new 转换异常("不支持的源格式：" + 格式);
         };
     }
@@ -535,6 +818,10 @@ public final class ConversionService {
             case FormatCatalog.CSV -> 生成CSV(数据);
             case FormatCatalog.JSON -> JsonCodec.生成(数据);
             case FormatCatalog.YAML -> YamlCodec.生成(数据);
+            case FormatCatalog.TOML -> TomlCodec.生成(数据);
+            case FormatCatalog.XML -> XmlCodec.生成(数据);
+            case FormatCatalog.PROPERTIES -> PropertiesCodec.生成(数据);
+            case FormatCatalog.INI -> IniCodec.生成(数据);
             default -> throw new 转换异常("不支持的目标格式：" + 格式);
         };
     }
@@ -568,6 +855,13 @@ public final class ConversionService {
     private static List<Map<String, Object>> 提取表格(Object 数据) throws 转换异常 {
         if (数据 == null) {
             throw new 转换异常("内容为空，没有可转换的数据。");
+        }
+        // TOML/Properties/INI 没有顶层数组，对象数组会包在唯一的 items（或其他单字段）下面。
+        if (数据 instanceof Map<?, ?> 单表 && 单表.size() == 1) {
+            Object 唯一值 = 单表.values().iterator().next();
+            if (唯一值 instanceof List<?>) {
+                数据 = 唯一值;
+            }
         }
         if (!(数据 instanceof List<?> 列表)) {
             throw new 转换异常("转换为 CSV 要求根节点是对象数组，当前内容是 "

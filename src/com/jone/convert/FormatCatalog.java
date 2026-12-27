@@ -8,7 +8,8 @@ import java.util.Locale;
  *
  * 对外接口只接收/返回原生数据类型（String、boolean、数组），符合工作区接口规范。
  *
- * 《TODO:后续若要支持 TOML、XML、Properties，只需在此登记格式并补充对应编解码器。》
+ * 目前支持 CSV、JSON、YAML、TOML、XML、Properties、INI；新增格式时在这里登记，
+ * 并在 ConversionService 的解析/序列化分发处接入对应编解码器。
  */
 public final class FormatCatalog {
 
@@ -18,8 +19,16 @@ public final class FormatCatalog {
     public static final String JSON = "JSON";
     /** YAML 格式标识 */
     public static final String YAML = "YAML";
+    /** TOML 格式标识 */
+    public static final String TOML = "TOML";
+    /** XML 格式标识 */
+    public static final String XML = "XML";
+    /** Java Properties 格式标识 */
+    public static final String PROPERTIES = "PROPERTIES";
+    /** INI 格式标识 */
+    public static final String INI = "INI";
 
-    private static final List<String> 全部格式清单 = List.of(CSV, JSON, YAML);
+    private static final List<String> 全部格式清单 = List.of(CSV, JSON, YAML, TOML, XML, PROPERTIES, INI);
 
     private FormatCatalog() {
         throw new UnsupportedOperationException("工具类禁止实例化");
@@ -59,6 +68,10 @@ public final class FormatCatalog {
             case CSV -> "csv";
             case JSON -> "json";
             case YAML -> "yaml";
+            case TOML -> "toml";
+            case XML -> "xml";
+            case PROPERTIES -> "properties";
+            case INI -> "ini";
             default -> "";
         };
     }
@@ -82,6 +95,10 @@ public final class FormatCatalog {
             case CSV -> new String[]{"csv"};
             case JSON -> new String[]{"json"};
             case YAML -> new String[]{"yaml", "yml"};
+            case TOML -> new String[]{"toml"};
+            case XML -> new String[]{"xml"};
+            case PROPERTIES -> new String[]{"properties"};
+            case INI -> new String[]{"ini"};
             default -> new String[0];
         };
     }
@@ -103,6 +120,10 @@ public final class FormatCatalog {
             case "csv" -> CSV;
             case "json" -> JSON;
             case "yaml", "yml" -> YAML;
+            case "toml" -> TOML;
+            case "xml" -> XML;
+            case "properties" -> PROPERTIES;
+            case "ini" -> INI;
             default -> "";
         };
     }

@@ -509,3 +509,49 @@ BUILD SUCCESS
 - 同时修复 `run-ui-checks.ps1`：若运行前没有 `config.json`，结束时删除自检生成的配置，避免正常启动恢复到测试停留的转换页/粉色主题。实测无配置启动为 `lastPage=home`、`preset=deepseekBlue`、`maximized=false`。
 
 最终 UI 自检为 **9 项全部通过**（原 8 项 + 返回主页 1 项）。
+
+---
+
+## 十二、2026-12-28 功能扩展：转换前预览与 TOML/XML/Properties/INI
+
+本节记录 v1.3 的新功能。
+
+### 1. 新增格式
+
+| 格式 | 后缀 | 实现与映射约定 |
+|---|---|---|
+| TOML | `.toml` | 新增 `org.tomlj:tomlj:2.2.0` 依赖；根是对象，根数组包为 `items` 数组表 `[[items]]`，TOML→CSV 自动拆包；TOML 日期值读为字符串，null 不支持 |
+| XML | `.xml` | JDK DOM 安全解析，禁用 DOCTYPE、外部实体、XInclude；用 `type` 属性保存 object/array/string/number/boolean/null；非法 XML 名的键写成 `<entry key="原键名">` |
+| Properties | `.properties` | JDK `Properties.load` 解析；嵌套对象点号键、数组数字段；值按 Properties 语义保持字符串；固定格式写出，无时间戳注释 |
+| INI | `.ini` | 支持 `[section]`、`key=value`、整行 `;`/`#` 注释；节前缀与点号组合还原嵌套结构；格式错误带行号；不支持多行值 |
+
+- 自动识别按扩展名支持全部七种格式；未知/无扩展名时按内容探测 XML → JSON → YAML → CSV（无扩展名的 TOML/Properties/INI 需保留后缀）。
+- CSV 对象数组经 TOML / Properties / INI 中转时按 `items`（节）约定包装，再转回 CSV 时可拆包；JSON 根对象如果只有一个数组字段也支持转 CSV。
+- Properties/INI 的所有值写回时保持字符串（如 `"8080"` 而非猜回数字），这是格式本身的语义。
+
+### 2. 转换前预览
+
+- `ConversionService.生成预览(String)` 返回 `String[4]`：`[错误, 摘要, 表格文本, 树形文本]`，全程只读不写盘。
+- 转换页选中文件 / 切换源格式后自动显示预览面板，可切换「表格」「树形」视图。
+- 摘要显示 `表格 X 行 × Y 列`、树形节点数和最大深度；CSV/对象数组按真实列显示，根对象显示为键/值两列表。
+- 解析错误显示在预览区并标红；单文件解析失败时点确认不会进入覆盖弹窗、不会写入；批量时队列逐文件反馈解析/转换结果。
+- 预览对大数据有上限（表格前 60 行/前 16 列、树形最多 200 行/6 层），摘要中的行列/节点数仍按完整数据计算。
+
+### 3. 本轮测试
+
+```text
+mvn -B -ntp test
+Tests run: 65, Failures: 0, Errors: 0, Skipped: 1
+BUILD SUCCESS
+```
+
+- 新增 `NewFormatsTest` 13 项：TOML JSON/CSV 往返与非法输入；XML 类型往返、键名转义、非法/DOCTYPE 拒绝；Properties 嵌套/回归空格保留；INI 节与数组解析、CSV↔INI 往返、非法行号；预览 CSV 表格/树形/摘要、JSON 解析错误、对象嵌套预览、源文件不存在。
+- 默认仍只有 1 项外部目录写入用例按设计跳过；其余 64 项通过。
+
+```text
+.\tests\run-ui-checks.ps1
+【自检】预览表格/树形/解析错误：通过（TOML可选=是；表格=通过；树形=通过；解析错误=显示；确认被拦截=是）
+【通过】全部界面自检通过。
+```
+
+- UI 自检现为 10 项：新增预览自检验证 TOML 可选、表格 2 行 × 2 列、树形切换、坏 JSON 显示解析错误且确认不会写入；原有 9 项全部回归通过。
